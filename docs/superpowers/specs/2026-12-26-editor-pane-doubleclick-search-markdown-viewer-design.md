@@ -14,14 +14,10 @@ Three focused usability gaps in **Editor** (`EditorCore` + `EditorUI`):
 ## Goals, Non-Goals & Anti-Goals
 
 ### Goals
-- **Sidebar Pane-mode selection & double-click:**
-  - In **Pane mode** (`openFilesInPanes == true`):
-    - Single-clicking a file row selects it in the sidebar (`selectedRowID`, `selectedFilePath`, `selectedFolderPath`) without replacing the active pane.
-    - Double-clicking a file row opens it in a new pane via `openFileInNewPane(at:focusNewPane:true)` (filling the sole empty Untitled pane if applicable, or focusing the pane where that file is already open).
-    - Pressing `Return`/`Enter` on a selected file row in sidebar keyboard navigation matches double-click (`openFileInNewPane`).
-    - Single-clicking a folder row or its disclosure chevron still expands/collapses it.
-  - In **Tab mode** (`openFilesInPanes == false`):
-    - Single-clicking a file row continues opening/focusing it as a tab in the active pane (`openFile`). Double-clicking safely focuses the same tab without duplicating it.
+- **Sidebar single-click vs. double-click (both Pane and Tab modes):**
+  - **Single-clicking a file row** immediately switches the active pane / active tab in place to show that file (preserving unsaved edits by opening a new pane/tab if the current file is dirty).
+  - **Double-clicking a file row** (or pressing `Return`/`Enter` in sidebar keyboard navigation) restores any file just displaced by click 1 and opens the clicked file in a **new pane** (in Pane mode, or focuses/unzooms its existing pane without accidental duplicates) or in a **new tab** (in Tab mode, or focuses its existing tab).
+  - Single-clicking a folder row or its disclosure chevron still expands/collapses it.
   - Context menus (`Open`, `Open in Split Pane`, `Reveal in Finder`, `Copy Path`) continue working on all rows.
 - **Centered header search bar:**
   - Place `DotfilesSearchContainer(text: $store.searchQuery, placeholder: "Find in file", ...)` in `DotfilesTopBar`'s `center:` slot (`frame(minWidth: 150, idealWidth: 220, maxWidth: 260)`), removing the trailing magnifying-glass toggle button.

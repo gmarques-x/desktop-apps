@@ -589,8 +589,11 @@ public struct EditorSidebarMouseBridge: NSViewRepresentable {
             if let responder = win.firstResponder, responder is NSTextView {
                 win.makeFirstResponder(nil)
             }
-            if event.clickCount >= 2 && !flags.contains(.command) && !flags.contains(.shift) {
+            if event.clickCount == 2 && !flags.contains(.command) && !flags.contains(.shift) {
                 onRowDoubleClick?(hit.rowID)
+                return nil
+            }
+            if event.clickCount > 2 && !flags.contains(.command) && !flags.contains(.shift) {
                 return nil
             }
             if event.clickCount == 1 {

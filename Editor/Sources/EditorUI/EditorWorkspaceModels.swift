@@ -148,6 +148,7 @@ public final class EditorPaneModel: Identifiable {
 
     public func selectTab(id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
+        store?.clearSidebarClickSwap()
         activeTabID = id
         isPromptingFilename = false
         saveError = nil
@@ -499,19 +500,15 @@ public final class EditorSidebarModel {
         selectRow(row)
         if row.node.isExpandable {
             toggleExpand(path: row.node.id)
-        } else if store?.openFilesInPanes == false {
-            store?.openFile(at: row.node.url)
+        } else {
+            store?.previewFileFromSidebar(at: row.node.url, rowID: row.id)
         }
     }
 
     public func handleDoubleClick(on row: EditorVisibleTreeRow) {
         selectRow(row)
         guard !row.node.isExpandable else { return }
-        if store?.openFilesInPanes == true {
-            store?.openFileInNewPane(at: row.node.url, focusNewPane: true)
-        } else {
-            store?.openFile(at: row.node.url)
-        }
+        store?.openFileFromSidebarDoubleClick(at: row.node.url, rowID: row.id)
     }
 
     public func activateSelectedRow() {
@@ -522,11 +519,7 @@ public final class EditorSidebarModel {
             toggleExpand(path: row.id)
         } else {
             selectRow(row)
-            if store?.openFilesInPanes == true {
-                store?.openFileInNewPane(at: row.node.url, focusNewPane: true)
-            } else {
-                store?.openFile(at: row.node.url)
-            }
+            store?.openFileFromSidebarDoubleClick(at: row.node.url, rowID: row.id)
         }
     }
 }
@@ -611,7 +604,22 @@ public final class EditorWorkspaceStore {
     @ObservationIgnored private let stateStore: EditorStateStore
     @ObservationIgnored private var untitledCounter: Int = 1
     @ObservationIgnored private var settlingResetTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSidebarClickSwap: SidebarClickSwapSnapshot?
     @ObservationIgnored public var workspaceWindowFrameProvider: (() -> CGRect)?
+
+    private struct SidebarClickSwapSnapshot {
+        let rowID: String
+        let paneID: UUID
+        let tabIndex: Int
+        let displacedTab: EditorTabModel
+        let replacedTabID: UUID
+        let previousMarkdownPreviewSession: MarkdownPreviewSession?
+        let timestamp: CFAbsoluteTime
+    }
+
+    public func clearSidebarClickSwap() {
+        lastSidebarClickSwap = nil
+    }
 
     public init(initialFileURLs: [URL] = [], stateStore: EditorStateStore = EditorStateStore()) {
         self.stateStore = stateStore
@@ -833,6 +841,7 @@ public final class EditorWorkspaceStore {
 
     public func splitActivePane(axis: EditorSplitAxis) {
         guard !isMarkdownPreviewOpen else { return }
+        lastSidebarClickSwap = nil
         let srcTab = activePane.activeTab
         let cloneTab: EditorTabModel
         if let url = srcTab.fileURL {
@@ -859,6 +868,7 @@ public final class EditorWorkspaceStore {
 
     public func activateQuadPane(force: Bool = false) {
         guard !isMarkdownPreviewOpen else { return }
+        lastSidebarClickSwap = nil
         let srcTab = activePane.activeTab
         let srcURL = srcTab.fileURL
         let quad = EditorSplitNode.quadLayout(existingPaneIDs: rootNode.allPaneIDs)
@@ -982,6 +992,7 @@ public final class EditorWorkspaceStore {
             pendingCloseAction = .closePane(paneID: id)
             return
         }
+        lastSidebarClickSwap = nil
         if markdownPreviewSession?.sourcePaneID == id {
             closeMarkdownPreview()
         }
@@ -1006,6 +1017,7 @@ public final class EditorWorkspaceStore {
             pendingCloseAction = .closeTab(tabID: tabID, paneID: paneID)
             return
         }
+        lastSidebarClickSwap = nil
         if pane.tabs.count > 1 {
             pane.closeTab(id: tabID)
             return
@@ -1187,6 +1199,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func newFileInActivePane() {
+        lastSidebarClickSwap = nil
         if openFilesInPanes {
             if isMarkdownPreviewOpen {
                 closeMarkdownPreview()
@@ -1219,6 +1232,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func openFile(at url: URL, newTab: Bool = false) {
+        lastSidebarClickSwap = nil
         if openFilesInPanes {
             openFileInNewPane(at: url)
             return
@@ -1374,6 +1388,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func openFileInActivePane(at url: URL) {
+        lastSidebarClickSwap = nil
         let std = EditorFileNode.standardize(url)
         if let existing = activePane.tabs.first(where: { $0.fileURL == std }) {
             activePane.selectTab(id: existing.id)
@@ -1385,7 +1400,7 @@ public final class EditorWorkspaceStore {
             return
         }
         let tab = makeTabForFile(at: std)
-        if !activePane.activeTab.isDirty && !activePane.activeTab.isReadOnly,
+        if !activePane.activeTab.isDirty,
            let idx = activePane.tabs.firstIndex(where: { $0.id == activePane.activeTabID }) {
             activePane.tabs[idx] = tab
             activePane.activeTabID = tab.id
@@ -1399,11 +1414,149 @@ public final class EditorWorkspaceStore {
         syncMarkdownPreviewIfNeeded()
     }
 
+    public func previewFileFromSidebar(at url: URL, rowID: String) {
+        lastSidebarClickSwap = nil
+        let std = EditorFileNode.standardize(url)
+        if let existing = activePane.tabs.first(where: { $0.fileURL == std }) {
+            activePane.selectTab(id: existing.id)
+            existing.editorFocusTrigger &+= 1
+            sidebar.revealFile(at: std)
+            return
+        }
+        if activePane.activeTab.isDirty {
+            if openFilesInPanes {
+                openFileInNewPane(at: std, focusNewPane: true)
+            } else {
+                let tab = makeTabForFile(at: std)
+                activePane.addTab(tab)
+                tab.editorFocusTrigger &+= 1
+                sidebar.revealFile(at: std)
+                syncMarkdownPreviewIfNeeded()
+            }
+            return
+        }
+
+        let pane = activePane
+        let idx = pane.tabs.firstIndex(where: { $0.id == pane.activeTabID }) ?? 0
+        let displaced = pane.tabs[idx]
+        let wasEmptyUntitled = (displaced.fileURL == nil && displaced.text.isEmpty && !displaced.isReadOnly)
+        let prevPreviewSession = markdownPreviewSession
+
+        let newTab = makeTabForFile(at: std)
+        pane.tabs[idx] = newTab
+        pane.activeTabID = newTab.id
+        pane.isPromptingFilename = false
+        pane.saveError = nil
+
+        if !wasEmptyUntitled {
+            lastSidebarClickSwap = SidebarClickSwapSnapshot(
+                rowID: rowID,
+                paneID: pane.id,
+                tabIndex: idx,
+                displacedTab: displaced,
+                replacedTabID: newTab.id,
+                previousMarkdownPreviewSession: prevPreviewSession,
+                timestamp: CFAbsoluteTimeGetCurrent()
+            )
+        }
+        newTab.editorFocusTrigger &+= 1
+        sidebar.revealFile(at: std)
+        syncMarkdownPreviewIfNeeded()
+    }
+
+    public func openFileFromSidebarDoubleClick(at url: URL, rowID: String) {
+        let std = EditorFileNode.standardize(url)
+        let doubleClickWindow = max(NSEvent.doubleClickInterval, 0.5) + 0.15
+        var carriedTab: EditorTabModel?
+
+        if let snap = lastSidebarClickSwap,
+           snap.rowID == rowID,
+           (CFAbsoluteTimeGetCurrent() - snap.timestamp) <= doubleClickWindow,
+           let pane = panes.first(where: { $0.id == snap.paneID }),
+           snap.tabIndex < pane.tabs.count,
+           pane.tabs[snap.tabIndex].id == snap.replacedTabID,
+           !pane.tabs[snap.tabIndex].isDirty {
+            carriedTab = pane.tabs[snap.tabIndex]
+            pane.tabs[snap.tabIndex] = snap.displacedTab
+            pane.activeTabID = snap.displacedTab.id
+            if !openFilesInPanes,
+               markdownPreviewSession == nil,
+               let prevPreview = snap.previousMarkdownPreviewSession,
+               prevPreview.sourcePaneID == pane.id,
+               snap.displacedTab.isMarkdown {
+                markdownPreviewSession = prevPreview
+            }
+        }
+        lastSidebarClickSwap = nil
+
+        if openFilesInPanes {
+            if isMarkdownPreviewOpen {
+                closeMarkdownPreview()
+            }
+            if let existingPane = panes.first(where: { $0.activeTab.fileURL == std }) {
+                if zoomedPaneID != nil && zoomedPaneID != existingPane.id {
+                    DotfilesMotion.withReducedMotion(
+                        DotfilesMotion.systemReduceMotion,
+                        animation: DotfilesMotion.springStandard
+                    ) {
+                        zoomedPaneID = nil
+                        activePaneID = existingPane.id
+                    }
+                } else {
+                    activePaneID = existingPane.id
+                }
+                existingPane.activeTab.editorFocusTrigger &+= 1
+                sidebar.revealFile(at: std)
+                return
+            }
+            if panes.count == 1,
+               activePane.tabs.count == 1,
+               activePane.activeTab.fileURL == nil,
+               activePane.activeTab.text.isEmpty,
+               !activePane.activeTab.isReadOnly {
+                openFileInActivePane(at: std)
+                return
+            }
+            let tab = carriedTab ?? makeTabForFile(at: std)
+            let newPane = EditorPaneModel(initialTab: tab, store: self)
+            DotfilesMotion.withReducedMotion(
+                DotfilesMotion.systemReduceMotion,
+                animation: DotfilesMotion.springStandard
+            ) {
+                zoomedPaneID = nil
+                panes.append(newPane)
+                rootNode = rootNode.splitting(paneID: activePane.id, axis: .horizontal, newPaneID: newPane.id)
+                activePaneID = newPane.id
+            }
+            tab.editorFocusTrigger &+= 1
+            sidebar.revealFile(at: std)
+        } else {
+            if let existing = activePane.tabs.first(where: { $0.fileURL == std }) {
+                activePane.selectTab(id: existing.id)
+                existing.editorFocusTrigger &+= 1
+                sidebar.revealFile(at: std)
+                return
+            }
+            if activePane.activeTab.fileURL == nil,
+               activePane.activeTab.text.isEmpty,
+               !activePane.activeTab.isReadOnly {
+                openFileInActivePane(at: std)
+                return
+            }
+            let tab = carriedTab ?? makeTabForFile(at: std)
+            activePane.addTab(tab)
+            tab.editorFocusTrigger &+= 1
+            sidebar.revealFile(at: std)
+            syncMarkdownPreviewIfNeeded()
+        }
+    }
+
     public func openFileInNewPane(
         at url: URL,
         focusNewPane: Bool = true,
         allowDuplicateActivePane: Bool = false
     ) {
+        lastSidebarClickSwap = nil
         if isMarkdownPreviewOpen && openFilesInPanes {
             closeMarkdownPreview()
         }
@@ -1459,6 +1612,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func toggleOpenFilesInPanes() {
+        lastSidebarClickSwap = nil
         if isMarkdownPreviewOpen {
             closeMarkdownPreview()
         }

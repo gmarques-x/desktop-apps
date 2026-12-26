@@ -821,8 +821,8 @@ struct EditorDesignSystemAlignmentTests {
 @Suite("EditorSidebarOpenMode")
 struct EditorSidebarOpenModeTests {
     @MainActor
-    @Test("Pane mode single-click selects in sidebar and double-click or Return opens in a new pane without duplicates")
-    func paneModeSingleClickSelectsAndDoubleClickOpensNewPane() throws {
+    @Test("Pane mode single-click switches active pane in place and double-click or Return opens in a new pane without losing the previous file")
+    func paneModeSingleClickSwitchesAndDoubleClickOpensNewPane() throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("editor-sidebar-pane-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -831,9 +831,11 @@ struct EditorSidebarOpenModeTests {
         let aURL = tmp.appendingPathComponent("a.swift")
         let bURL = tmp.appendingPathComponent("b.swift")
         let cURL = tmp.appendingPathComponent("c.swift")
+        let dURL = tmp.appendingPathComponent("d.swift")
         try "let a = 1\n".write(to: aURL, atomically: true, encoding: .utf8)
         try "let b = 2\n".write(to: bURL, atomically: true, encoding: .utf8)
         try "let c = 3\n".write(to: cURL, atomically: true, encoding: .utf8)
+        try "let d = 4\n".write(to: dURL, atomically: true, encoding: .utf8)
 
         let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
         try stateStore.save(EditorPersistedState(openFilesInPanes: true))
@@ -842,30 +844,37 @@ struct EditorSidebarOpenModeTests {
         let rowA = EditorVisibleTreeRow(node: EditorFileNode(url: aURL, name: "a.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
         let rowB = EditorVisibleTreeRow(node: EditorFileNode(url: bURL, name: "b.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
         let rowC = EditorVisibleTreeRow(node: EditorFileNode(url: cURL, name: "c.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
-        store.sidebar.visibleRows = [rowA, rowB, rowC]
+        let rowD = EditorVisibleTreeRow(node: EditorFileNode(url: dURL, name: "d.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+        store.sidebar.visibleRows = [rowA, rowB, rowC, rowD]
 
-        // Single-click selects row without clobbering active pane
+        // Single-clicking through files switches the active pane in place
         store.sidebar.handleSingleClick(on: rowB)
         #expect(store.panes.count == 1)
-        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
-        #expect(store.sidebar.selectedRowID == rowB.id)
-        #expect(store.sidebar.selectedFilePath == rowB.id)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
 
-        // Double-click opens in a new pane alongside a.swift
+        store.sidebar.handleSingleClick(on: rowA)
+        #expect(store.panes.count == 1)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+
+        // Realistic mouse double-click (click 1 + click 2 on rowB): restores a.swift in Pane 1 and opens b.swift in Pane 2
+        store.sidebar.handleSingleClick(on: rowB)
         store.sidebar.handleDoubleClick(on: rowB)
         #expect(store.panes.count == 2)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
         #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(aURL) })
 
-        // Double-clicking an already-open file while another pane is zoomed focuses it and unzooms
+        // Double-clicking an already-open file (rowA) while Pane 2 (b.swift) is zoomed restores b.swift in Pane 2, focuses a.swift, and unzooms
         store.toggleZoomActivePane()
         #expect(store.isZoomed == true)
+        store.sidebar.handleSingleClick(on: rowA)
         store.sidebar.handleDoubleClick(on: rowA)
         #expect(store.panes.count == 2)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(bURL) })
         #expect(store.isZoomed == false)
 
         // Double-clicking the already-active pane's file does not create an accidental duplicate
+        store.sidebar.handleSingleClick(on: rowA)
         store.sidebar.handleDoubleClick(on: rowA)
         #expect(store.panes.count == 2)
 
@@ -874,11 +883,21 @@ struct EditorSidebarOpenModeTests {
         store.sidebar.activateSelectedRow()
         #expect(store.panes.count == 3)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(cURL))
+
+        // Single-clicking when active pane is dirty never clobbers unsaved edits, and a second click does not spawn a 5th pane
+        store.activePane.activeTab.text = "unsaved c edits"
+        #expect(store.activePane.activeTab.isDirty == true)
+        store.sidebar.handleSingleClick(on: rowD)
+        #expect(store.panes.count == 4)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(dURL))
+        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(cURL) && $0.activeTab.isDirty })
+        store.sidebar.handleDoubleClick(on: rowD)
+        #expect(store.panes.count == 4)
     }
 
     @MainActor
-    @Test("Tab mode single-click opens tab and double-click focuses without duplicating")
-    func tabModeSingleClickOpensTabAndDoubleClickDoesNotDuplicate() throws {
+    @Test("Tab mode single-click switches active tab in place and double-click opens in a new tab preserving previous tab and Markdown preview")
+    func tabModeSingleClickSwitchesTabAndDoubleClickOpensNewTab() throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("editor-sidebar-tab-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -886,24 +905,71 @@ struct EditorSidebarOpenModeTests {
 
         let aURL = tmp.appendingPathComponent("a.swift")
         let bURL = tmp.appendingPathComponent("b.swift")
+        let cURL = tmp.appendingPathComponent("c.swift")
+        let mdURL = tmp.appendingPathComponent("README.md")
         try "let a = 1\n".write(to: aURL, atomically: true, encoding: .utf8)
         try "let b = 2\n".write(to: bURL, atomically: true, encoding: .utf8)
+        try "let c = 3\n".write(to: cURL, atomically: true, encoding: .utf8)
+        try "# Readme\n".write(to: mdURL, atomically: true, encoding: .utf8)
 
         let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
         try stateStore.save(EditorPersistedState(openFilesInPanes: false))
 
-        let store = EditorWorkspaceStore(initialFileURLs: [aURL], stateStore: stateStore)
+        // Starting from empty Untitled, double-clicking a.swift replaces Untitled cleanly (no leftover empty Untitled tab)
+        let freshStore = EditorWorkspaceStore(stateStore: stateStore)
+        let rowA = EditorVisibleTreeRow(node: EditorFileNode(url: aURL, name: "a.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
         let rowB = EditorVisibleTreeRow(node: EditorFileNode(url: bURL, name: "b.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+        let rowC = EditorVisibleTreeRow(node: EditorFileNode(url: cURL, name: "c.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
 
-        store.sidebar.handleSingleClick(on: rowB)
-        #expect(store.panes.count == 1)
-        #expect(store.activePane.tabs.count == 2)
-        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+        freshStore.sidebar.handleSingleClick(on: rowA)
+        freshStore.sidebar.handleDoubleClick(on: rowA)
+        #expect(freshStore.panes.count == 1)
+        #expect(freshStore.activePane.tabs.count == 1)
+        #expect(freshStore.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
 
-        store.sidebar.handleDoubleClick(on: rowB)
-        #expect(store.panes.count == 1)
-        #expect(store.activePane.tabs.count == 2)
-        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+        // Single-clicking through files switches the active tab in place (still 1 tab)
+        freshStore.sidebar.handleSingleClick(on: rowB)
+        #expect(freshStore.panes.count == 1)
+        #expect(freshStore.activePane.tabs.count == 1)
+        #expect(freshStore.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+
+        freshStore.sidebar.handleSingleClick(on: rowA)
+        #expect(freshStore.activePane.tabs.count == 1)
+        #expect(freshStore.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+
+        // Realistic mouse double-click on rowB restores a.swift in Tab 1 and opens b.swift in Tab 2
+        freshStore.sidebar.handleSingleClick(on: rowB)
+        freshStore.sidebar.handleDoubleClick(on: rowB)
+        #expect(freshStore.panes.count == 1)
+        #expect(freshStore.activePane.tabs.count == 2)
+        #expect(freshStore.activePane.tabs[0].fileURL == EditorFileNode.standardize(aURL))
+        #expect(freshStore.activePane.tabs[1].fileURL == EditorFileNode.standardize(bURL))
+        #expect(freshStore.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+
+        // Clicking an already-open tab focuses it without duplicating; double-clicking stays deduplicated
+        freshStore.sidebar.handleSingleClick(on: rowA)
+        #expect(freshStore.activePane.tabs.count == 2)
+        #expect(freshStore.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        freshStore.sidebar.handleDoubleClick(on: rowA)
+        #expect(freshStore.activePane.tabs.count == 2)
+
+        // Single-clicking when active tab is dirty preserves unsaved edits by opening a new tab
+        freshStore.activePane.activeTab.text = "unsaved a edits"
+        freshStore.sidebar.handleSingleClick(on: rowC)
+        #expect(freshStore.activePane.tabs.count == 3)
+        #expect(freshStore.activePane.activeTab.fileURL == EditorFileNode.standardize(cURL))
+
+        // Double-clicking a non-Markdown file while Markdown Preview is open on README.md restores README.md and keeps preview pinned
+        let mdStore = EditorWorkspaceStore(initialFileURLs: [mdURL], stateStore: stateStore)
+        mdStore.toggleMarkdownPreview()
+        #expect(mdStore.isMarkdownPreviewOpen == true)
+        mdStore.sidebar.handleSingleClick(on: rowA)
+        mdStore.sidebar.handleDoubleClick(on: rowA)
+        #expect(mdStore.activePane.tabs.count == 2)
+        #expect(mdStore.activePane.tabs[0].fileURL == EditorFileNode.standardize(mdURL))
+        #expect(mdStore.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(mdStore.isMarkdownPreviewOpen == true)
+        #expect(mdStore.previewedMarkdownTab?.fileURL == EditorFileNode.standardize(mdURL))
     }
 }
 
