@@ -44,6 +44,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let toastPanel = HUDToastPanel()
     private let shortcutReconciler = MacOSShortcutReconciliationService()
     private let themeMonitor = DotfilesThemeMonitor()
+    private let redBull = RedBullController()
 
     private var eventTap: EventTapController!
     private var hyperkey: HyperkeyController!
@@ -157,7 +158,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         vm.onOpenThemes = { [weak self] in
             self?.openThemesWindow()
         }
+        vm.onToggleRedBull = { [weak self] enabled in
+            self?.setRedBullMode(enabled)
+        }
+        vm.onInstallRedBullHelper = { [weak self] in
+            self?.installRedBullHelper()
+        }
+        vm.onUninstallRedBullHelper = { [weak self] in
+            self?.uninstallRedBullHelper()
+        }
         settingsModel = vm
+        redBull.onStateChanged = { [weak self] _ in
+            self?.syncRedBullUI()
+        }
+        redBull.refreshFromSystem()
+        syncRedBullUI()
         applyThemeToApplication(themeMonitor.palette)
         themeMonitor.onPaletteChanged = { [weak self] palette in
             self?.applyThemeToApplication(palette)
@@ -309,6 +324,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         eventTap?.stop()
         switcher?.stop()
         hyperkey?.stop()
+        redBull.restoreOnQuit()
         restoreDisabledMacOSShortcutsOnQuit()
     }
 
@@ -698,19 +714,118 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func syncStatusMenu() {
         statusMenuController?.update(
             status: currentEngineStatus,
-            themeName: themeMonitor.palette.name
+            themeName: themeMonitor.palette.name,
+            redBullEnabled: redBull.isEnabled,
+            redBullTransitioning: redBull.isTransitioning
         )
+    }
+
+    private func syncRedBullUI() {
+        settingsModel?.redBullEnabled = redBull.isEnabled
+        settingsModel?.redBullTransitioning = redBull.isTransitioning
+        settingsModel?.redBullSeamlessHelperInstalled = redBull.isSeamlessHelperInstalled
+        if let button = statusItem?.button {
+            button.image = MenuBarIconRenderer.makeStatusBarImage(redBullEnabled: redBull.isEnabled)
+            button.toolTip = redBull.isEnabled ? "Core — Red Bull Mode Active (Sleep & Lid Disabled)" : "Core"
+            button.setAccessibilityLabel(redBull.isEnabled ? "Core, Red Bull mode active" : "Core")
+        }
+        syncStatusMenu()
+    }
+
+    private func toggleRedBullMode() {
+        setRedBullMode(!redBull.isEnabled)
+    }
+
+    private func setRedBullMode(_ enabled: Bool) {
+        guard !redBull.isTransitioning else { return }
+        settingsModel?.redBullTransitioning = true
+        syncStatusMenu()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.redBull.setEnabled(enabled)
+            self.syncRedBullUI()
+            switch result {
+            case .success(let active):
+                let msg = active
+                    ? "Red Bull mode enabled — sleep and lid close disabled."
+                    : "Red Bull mode disabled — normal sleep restored."
+                let tone: HUDToastTone = active ? .success : .info
+                self.settingsModel?.setStatusMessage(msg, tone: tone)
+                self.toastPanel.show(message: msg, tone: tone, duration: 2.8)
+            case .failure(.cancelledByUser):
+                let msg = "Red Bull mode change cancelled."
+                self.settingsModel?.setStatusMessage(msg, tone: .info)
+                self.toastPanel.show(message: msg, tone: .info, duration: 2.2)
+            case .failure(let err):
+                let msg = err.localizedDescription
+                self.settingsModel?.setStatusMessage(msg, tone: .error)
+                self.toastPanel.show(message: msg, tone: .error, duration: 3.5)
+            }
+        }
+    }
+
+    private func installRedBullHelper() {
+        guard settingsModel?.redBullHelperBusy != true else { return }
+        settingsModel?.redBullHelperBusy = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.settingsModel?.redBullHelperBusy = false }
+            do {
+                try await RedBullHelperInstaller.install()
+                self.redBull.refreshFromSystem()
+                self.syncRedBullUI()
+                let msg = "Red Bull seamless helper installed — toggles now require zero prompts."
+                self.settingsModel?.setStatusMessage(msg, tone: .success)
+                self.toastPanel.show(message: msg, tone: .success, duration: 3.0)
+            } catch let err as RedBullError where err == .cancelledByUser {
+                let msg = "Helper installation cancelled."
+                self.settingsModel?.setStatusMessage(msg, tone: .info)
+                self.toastPanel.show(message: msg, tone: .info, duration: 2.2)
+            } catch {
+                let msg = error.localizedDescription
+                self.settingsModel?.setStatusMessage(msg, tone: .error)
+                self.toastPanel.show(message: msg, tone: .error, duration: 3.5)
+            }
+        }
+    }
+
+    private func uninstallRedBullHelper() {
+        guard settingsModel?.redBullHelperBusy != true else { return }
+        settingsModel?.redBullHelperBusy = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.settingsModel?.redBullHelperBusy = false }
+            do {
+                try await RedBullHelperInstaller.uninstall()
+                self.redBull.refreshFromSystem()
+                self.syncRedBullUI()
+                let msg = "Red Bull seamless helper removed."
+                self.settingsModel?.setStatusMessage(msg, tone: .info)
+                self.toastPanel.show(message: msg, tone: .info, duration: 2.5)
+            } catch let err as RedBullError where err == .cancelledByUser {
+                let msg = "Helper removal cancelled."
+                self.settingsModel?.setStatusMessage(msg, tone: .info)
+                self.toastPanel.show(message: msg, tone: .info, duration: 2.2)
+            } catch {
+                let msg = error.localizedDescription
+                self.settingsModel?.setStatusMessage(msg, tone: .error)
+                self.toastPanel.show(message: msg, tone: .error, duration: 3.5)
+            }
+        }
     }
 
     private func setupStatusBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = MenuBarIconRenderer.makeStatusBarImage()
-            button.toolTip = "Core"
-            button.setAccessibilityLabel("Core")
+            button.image = MenuBarIconRenderer.makeStatusBarImage(redBullEnabled: redBull.isEnabled)
+            button.toolTip = redBull.isEnabled ? "Core — Red Bull Mode Active (Sleep & Lid Disabled)" : "Core"
+            button.setAccessibilityLabel(redBull.isEnabled ? "Core, Red Bull mode active" : "Core")
         }
 
         let menuController = CoreStatusMenuController(
+            onToggleRedBull: { [weak self] in
+                self?.toggleRedBullMode()
+            },
             onOpenThemes: { [weak self] in
                 self?.openThemesWindow()
             },
@@ -724,10 +839,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.terminate(nil)
             },
             status: currentEngineStatus,
-            themeName: themeMonitor.palette.name
+            themeName: themeMonitor.palette.name,
+            redBullEnabled: redBull.isEnabled
         )
         menuController.onMenuWillOpen = { [weak self] in
-            self?.syncStatusMenu()
+            self?.redBull.refreshFromSystem()
+            self?.syncRedBullUI()
         }
         item.menu = menuController.menu
         statusMenuController = menuController
@@ -812,6 +929,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshSystemHotkeysState()
         permissions.refresh()
         syncLaunchAtLoginFromSystem()
+        redBull.refreshFromSystem()
+        syncRedBullUI()
 
         if settingsWindow == nil {
             let hosting = NSHostingController(rootView: SettingsView(model: vm))

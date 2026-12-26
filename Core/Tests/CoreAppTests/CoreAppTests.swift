@@ -13,10 +13,11 @@ import UniformTypeIdentifiers
 
 @Suite("CoreUI — Native Status Menu, Settings, Themes & CLI")
 struct CoreAppTests {
-    @Test("CoreStatusMenuController renders status/theme header rows, Themes, Settings…, Reload Config, and Quit Core")
+    @Test("CoreStatusMenuController renders status/theme headers, Red Bull toggle, Themes, Settings…, Reload Config, and Quit Core")
     @MainActor
     func statusMenuBuildsNativeSystemItems() {
         let controller = CoreStatusMenuController(
+            onToggleRedBull: {},
             onOpenThemes: {},
             onOpenSettings: {},
             onReloadConfig: {},
@@ -25,7 +26,7 @@ struct CoreAppTests {
 
         let items = controller.menu.items
         #expect(controller.menu.title == "Core")
-        #expect(items.count == 8)
+        #expect(items.count == 10)
         #expect(items.allSatisfy { $0.view == nil })
         #expect(items.allSatisfy { $0.submenu == nil })
 
@@ -35,27 +36,39 @@ struct CoreAppTests {
         #expect(items[1].isEnabled == false)
         #expect(items[2].isSeparatorItem == true)
 
-        #expect(items[3].title == "Themes")
-        #expect(items[3].keyEquivalent == "t")
-        #expect(items[3].keyEquivalentModifierMask == [.control, .option, .shift, .command])
+        #expect(items[3].title == "Red Bull: Off")
+        #expect(items[3].state == .off)
+        #expect(items[3].isEnabled == true)
+        #expect(items[4].isSeparatorItem == true)
 
-        #expect(items[4].title == "Settings…")
-        #expect(items[4].keyEquivalent == ",")
-        #expect(items[4].keyEquivalentModifierMask == [.command])
+        #expect(items[5].title == "Themes")
+        #expect(items[5].keyEquivalent == "t")
+        #expect(items[5].keyEquivalentModifierMask == [.control, .option, .shift, .command])
 
-        #expect(items[5].title == "Reload Config")
-        #expect(items[5].keyEquivalent == "r")
-        #expect(items[5].keyEquivalentModifierMask == [.command])
+        #expect(items[6].title == "Settings…")
+        #expect(items[6].keyEquivalent == ",")
+        #expect(items[6].keyEquivalentModifierMask == [.command])
 
-        #expect(items[6].isSeparatorItem == true)
-
-        #expect(items[7].title == "Quit Core")
-        #expect(items[7].keyEquivalent == "q")
+        #expect(items[7].title == "Reload Config")
+        #expect(items[7].keyEquivalent == "r")
         #expect(items[7].keyEquivalentModifierMask == [.command])
 
-        controller.update(status: .paused, themeName: "Nord Light")
+        #expect(items[8].isSeparatorItem == true)
+
+        #expect(items[9].title == "Quit Core")
+        #expect(items[9].keyEquivalent == "q")
+        #expect(items[9].keyEquivalentModifierMask == [.command])
+
+        controller.update(status: .paused, themeName: "Nord Light", redBullEnabled: true)
         #expect(items[0].title == "Status: Paused")
         #expect(items[1].title == "Theme: Nord Light")
+        #expect(items[3].title == "Red Bull: On")
+        #expect(items[3].state == .on)
+        #expect(items[3].isEnabled == true)
+
+        controller.update(status: .active, themeName: "Nord Light", redBullEnabled: true, redBullTransitioning: true)
+        #expect(items[3].title == "Red Bull: Switching…")
+        #expect(items[3].isEnabled == false)
     }
 
     @Test("ThemesShortcutHandler triggers on hyper+t, ignores auto-repeat, and passes cmd+t through")
@@ -83,12 +96,13 @@ struct CoreAppTests {
         #expect(counter.get() == 1)
     }
 
-    @Test("CoreStatusMenuController dispatches Themes, Settings, Reload Config, and Quit actions")
+    @Test("CoreStatusMenuController dispatches Red Bull, Themes, Settings, Reload Config, and Quit actions")
     @MainActor
     func statusMenuDispatchesActions() {
         _ = NSApplication.shared
         var events: [String] = []
         let controller = CoreStatusMenuController(
+            onToggleRedBull: { events.append("redbull") },
             onOpenThemes: { events.append("themes") },
             onOpenSettings: { events.append("settings") },
             onReloadConfig: { events.append("reload") },
@@ -96,11 +110,141 @@ struct CoreAppTests {
         )
 
         controller.menu.performActionForItem(at: 3)
-        controller.menu.performActionForItem(at: 4)
         controller.menu.performActionForItem(at: 5)
+        controller.menu.performActionForItem(at: 6)
         controller.menu.performActionForItem(at: 7)
+        controller.menu.performActionForItem(at: 9)
 
-        #expect(events == ["themes", "settings", "reload", "quit"])
+        #expect(events == ["redbull", "themes", "settings", "reload", "quit"])
+    }
+
+    @Test("LiveRedBullPowerBackend parses SleepDisabled from pmset -g output")
+    func redBullParsesPmsetSleepDisabled() {
+        let onOutput = """
+        System-wide power settings:
+         SleepDisabled\t\t1
+        Currently in use:
+         sleep                1 (sleep prevented by powerd)
+        """
+        let offOutput = """
+        System-wide power settings:
+         SleepDisabled\t\t0
+        """
+        let missingOutput = """
+        Currently in use:
+         displaysleep         10
+        """
+
+        #expect(LiveRedBullPowerBackend.parseSleepDisabled(from: onOutput) == true)
+        #expect(LiveRedBullPowerBackend.parseSleepDisabled(from: offOutput) == false)
+        #expect(LiveRedBullPowerBackend.parseSleepDisabled(from: missingOutput) == nil)
+    }
+
+    @Test("RedBullHelperInstaller renders locked-down helper script and validates sudoers username")
+    func redBullHelperInstallerValidation() throws {
+        let script = RedBullHelperInstaller.renderHelperScript()
+        #expect(script.contains("exec /usr/bin/pmset -a disablesleep 1"))
+        #expect(script.contains("exec /usr/bin/pmset -a disablesleep 0"))
+        #expect(script.contains("exec /usr/bin/pmset -g"))
+
+        let rule = try RedBullHelperInstaller.renderSudoersRule(username: "alice_dev")
+        #expect(rule == "alice_dev ALL=(root) NOPASSWD: /usr/local/libexec/core-redbull-helper\n")
+
+        #expect(throws: RedBullError.invalidUsername) {
+            try RedBullHelperInstaller.renderSudoersRule(username: "alice; rm -rf /")
+        }
+        #expect(throws: RedBullError.invalidUsername) {
+            try RedBullHelperInstaller.renderSudoersRule(username: "")
+        }
+    }
+
+    @Test("RedBullController coordinates pmset, assertions, cancellation recovery, system sync, and restoreOnQuit")
+    @MainActor
+    func redBullControllerLifecycle() async {
+        final class MockBackend: RedBullPowerBackend, @unchecked Sendable {
+            var sleepDisabled: Bool = false
+            var assertionsHeld: Bool = false
+            var nextError: RedBullError?
+            var setCalls: [Bool] = []
+            var quitSetCalls: [Bool] = []
+            var helperInstalled: Bool = true
+
+            func readSleepDisabled() -> Bool? { sleepDisabled }
+            func setSleepDisabled(_ disabled: Bool) async -> Result<Void, RedBullError> {
+                setCalls.append(disabled)
+                if let err = nextError {
+                    nextError = nil
+                    return .failure(err)
+                }
+                sleepDisabled = disabled
+                return .success(())
+            }
+            func setSleepDisabledSyncForQuit(_ disabled: Bool) -> Result<Void, RedBullError> {
+                quitSetCalls.append(disabled)
+                sleepDisabled = disabled
+                return .success(())
+            }
+            func acquireSleepAssertions() -> Bool {
+                assertionsHeld = true
+                return true
+            }
+            func releaseSleepAssertions() {
+                assertionsHeld = false
+            }
+            func isSeamlessHelperInstalled() -> Bool { helperInstalled }
+        }
+
+        let backend = MockBackend()
+        let controller = RedBullController(backend: backend)
+        var observed: [Bool] = []
+        controller.onStateChanged = { observed.append($0) }
+
+        // 1. Toggle ON succeeds -> disablesleep 1 + assertions held
+        let onRes = await controller.toggle()
+        #expect(onRes == .success(true))
+        #expect(controller.isEnabled == true)
+        #expect(backend.sleepDisabled == true)
+        #expect(backend.assertionsHeld == true)
+
+        // 2. Cancelled disable -> re-syncs to ON and keeps assertions held
+        backend.nextError = .cancelledByUser
+        let cancelOff = await controller.toggle()
+        #expect(cancelOff == .failure(.cancelledByUser))
+        #expect(controller.isEnabled == true)
+        #expect(backend.assertionsHeld == true)
+
+        // 3. Toggle OFF succeeds -> disablesleep 0 + assertions released
+        let offRes = await controller.toggle()
+        #expect(offRes == .success(false))
+        #expect(controller.isEnabled == false)
+        #expect(backend.sleepDisabled == false)
+        #expect(backend.assertionsHeld == false)
+
+        // 4. Cancelled enable -> stays OFF and does not acquire assertions
+        backend.nextError = .cancelledByUser
+        let cancelOn = await controller.toggle()
+        #expect(cancelOn == .failure(.cancelledByUser))
+        #expect(controller.isEnabled == false)
+        #expect(backend.assertionsHeld == false)
+
+        // 5. restoreOnQuit while OFF does NOT invoke pmset
+        controller.restoreOnQuit()
+        #expect(backend.quitSetCalls.isEmpty)
+
+        // 6. refreshFromSystem detects external SleepDisabled=1 and acquires assertions
+        backend.sleepDisabled = true
+        controller.refreshFromSystem()
+        #expect(controller.isEnabled == true)
+        #expect(backend.assertionsHeld == true)
+        #expect(controller.isSeamlessHelperInstalled == true)
+
+        // 7. restoreOnQuit while ON restores disablesleep 0 and releases assertions
+        controller.restoreOnQuit()
+        #expect(backend.quitSetCalls == [false])
+        #expect(backend.sleepDisabled == false)
+        #expect(backend.assertionsHeld == false)
+        #expect(controller.isEnabled == false)
+        #expect(observed.contains(true) && observed.contains(false))
     }
 
     @Test("SettingsTab includes only the 6 Core tabs without macOS or Themes")
@@ -203,6 +347,10 @@ struct CoreAppTests {
         let menuImage = MenuBarIconRenderer.makeStatusBarImage()
         #expect(menuImage.isTemplate == true)
         #expect(menuImage.size == NSSize(width: 18, height: 18))
+
+        let redBullImage = MenuBarIconRenderer.makeStatusBarImage(redBullEnabled: true)
+        #expect(redBullImage.isTemplate == true)
+        #expect(redBullImage.size == NSSize(width: 24, height: 18))
 
         let vm = SettingsViewModel(
             config: .default,

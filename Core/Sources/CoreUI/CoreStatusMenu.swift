@@ -51,6 +51,7 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
     public let menu: NSMenu
     public var onMenuWillOpen: (() -> Void)?
 
+    private let onToggleRedBull: () -> Void
     private let onOpenThemes: () -> Void
     private let onOpenSettings: () -> Void
     private let onReloadConfig: () -> Void
@@ -58,15 +59,19 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
 
     private let statusMenuItem: NSMenuItem
     private let themeMenuItem: NSMenuItem
+    private let redBullMenuItem: NSMenuItem
 
     public init(
+        onToggleRedBull: @escaping () -> Void = {},
         onOpenThemes: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onReloadConfig: @escaping () -> Void,
         onQuit: @escaping () -> Void,
         status: CoreEngineStatus = .active,
-        themeName: String = DotfilesThemePalette.everforestDark.name
+        themeName: String = DotfilesThemePalette.everforestDark.name,
+        redBullEnabled: Bool = false
     ) {
+        self.onToggleRedBull = onToggleRedBull
         self.onOpenThemes = onOpenThemes
         self.onOpenSettings = onOpenSettings
         self.onReloadConfig = onReloadConfig
@@ -93,6 +98,18 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
         themeItem.isEnabled = false
         themeItem.image = NSImage(systemSymbolName: "swatchpalette", accessibilityDescription: "Active theme")
         self.themeMenuItem = themeItem
+
+        let redBull = NSMenuItem(
+            title: Self.redBullTitle(enabled: redBullEnabled, transitioning: false),
+            action: #selector(handleToggleRedBull(_:)),
+            keyEquivalent: ""
+        )
+        redBull.state = redBullEnabled ? .on : .off
+        redBull.image = NSImage(
+            systemSymbolName: redBullEnabled ? "bolt.fill" : "bolt",
+            accessibilityDescription: "Red Bull Mode"
+        )
+        self.redBullMenuItem = redBull
 
         let themes = NSMenuItem(
             title: "Themes",
@@ -130,6 +147,7 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
 
         menu.delegate = self
 
+        redBull.target = self
         themes.target = self
         settings.target = self
         reload.target = self
@@ -138,6 +156,8 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
         menu.addItem(statusItem)
         menu.addItem(themeItem)
         menu.addItem(.separator())
+        menu.addItem(redBull)
+        menu.addItem(.separator())
         menu.addItem(themes)
         menu.addItem(settings)
         menu.addItem(reload)
@@ -145,14 +165,39 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
         menu.addItem(quit)
     }
 
-    public func update(status: CoreEngineStatus, themeName: String) {
+    private static func redBullTitle(enabled: Bool, transitioning: Bool) -> String {
+        if transitioning {
+            return "Red Bull: Switching…"
+        }
+        return enabled ? "Red Bull: On" : "Red Bull: Off"
+    }
+
+    public func update(
+        status: CoreEngineStatus,
+        themeName: String,
+        redBullEnabled: Bool? = nil,
+        redBullTransitioning: Bool = false
+    ) {
         statusMenuItem.title = "Status: \(status.shortLabel)"
         statusMenuItem.image = NSImage(systemSymbolName: status.systemImage, accessibilityDescription: status.shortLabel)
         themeMenuItem.title = "Theme: \(themeName)"
+        if let redBullEnabled {
+            redBullMenuItem.title = Self.redBullTitle(enabled: redBullEnabled, transitioning: redBullTransitioning)
+            redBullMenuItem.state = redBullEnabled ? .on : .off
+            redBullMenuItem.isEnabled = !redBullTransitioning
+            redBullMenuItem.image = NSImage(
+                systemSymbolName: redBullEnabled ? "bolt.fill" : "bolt",
+                accessibilityDescription: "Red Bull Mode"
+            )
+        }
     }
 
     public func menuWillOpen(_ menu: NSMenu) {
         onMenuWillOpen?()
+    }
+
+    @objc private func handleToggleRedBull(_ sender: Any?) {
+        onToggleRedBull()
     }
 
     @objc private func handleOpenThemes(_ sender: Any?) {

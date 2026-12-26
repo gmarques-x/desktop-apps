@@ -23,6 +23,50 @@ extension SettingsView {
                 )
             }
 
+            cardSection("Red Bull (Keep Awake)") {
+                toggleRow(
+                    "Red Bull Mode",
+                    subtitle: "Prevents idle and display sleep and ignores closing or opening the lid. Automatically turns off when Core quits.",
+                    isOn: Binding(
+                        get: { model.redBullEnabled },
+                        set: { model.onToggleRedBull?($0) }
+                    )
+                )
+                .disabled(model.redBullTransitioning)
+
+                cardDivider
+
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.redBullSeamlessHelperInstalled ? "Seamless helper installed" : "Instant zero-prompt toggles")
+                            .font(.body)
+                            .foregroundStyle(theme.fgOnBg1Color)
+                        Text(
+                            model.redBullSeamlessHelperInstalled
+                                ? "Toggles Red Bull mode and restores sleep on quit with zero admin prompts."
+                                : "Optional locked-down root helper for pmset disablesleep (otherwise uses Touch ID / password)."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(theme.fgMutedColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if model.redBullSeamlessHelperInstalled {
+                        Button(model.redBullHelperBusy ? "Removing…" : "Remove Helper") {
+                            model.onUninstallRedBullHelper?()
+                        }
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                        .disabled(model.redBullHelperBusy)
+                    } else {
+                        Button(model.redBullHelperBusy ? "Installing…" : "Install Helper…") {
+                            model.onInstallRedBullHelper?()
+                        }
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                        .disabled(model.redBullHelperBusy)
+                    }
+                }
+            }
+
             cardSection("Shortcut Conflicts") {
                 toggleRow(
                     "Automatically disable conflicting macOS shortcuts",

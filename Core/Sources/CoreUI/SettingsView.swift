@@ -67,6 +67,10 @@ public final class SettingsViewModel {
     public var keyboardLayoutName: String = KeyboardLayoutResolver.shared.currentLayoutName
     public var keyboardLayoutRevision: Int = KeyboardLayoutResolver.shared.currentRevision
     public var theme: DotfilesThemePalette = .everforestDark
+    public var redBullEnabled: Bool = false
+    public var redBullTransitioning: Bool = false
+    public var redBullSeamlessHelperInstalled: Bool = false
+    public var redBullHelperBusy: Bool = false
 
     public let permissions: PermissionsMonitor
     @ObservationIgnored public var onConfigChanged: ((CoreConfiguration) -> Void)?
@@ -79,6 +83,9 @@ public final class SettingsViewModel {
     @ObservationIgnored public var onEnableMissionControlSpaceShortcuts: (() -> Void)?
     @ObservationIgnored public var onShowNotice: ((String) -> Void)?
     @ObservationIgnored public var onOpenThemes: (() -> Void)?
+    @ObservationIgnored public var onToggleRedBull: ((Bool) -> Void)?
+    @ObservationIgnored public var onInstallRedBullHelper: (() -> Void)?
+    @ObservationIgnored public var onUninstallRedBullHelper: (() -> Void)?
 
     @ObservationIgnored private var debouncedCommitTask: Task<Void, Never>?
 

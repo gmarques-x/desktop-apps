@@ -73,7 +73,10 @@ let package = Package(
                 "CoreThemes",
                 .product(name: "DotfilesUI", package: "DotfilesUI")
             ],
-            linkerSettings: [.linkedFramework("ServiceManagement")]
+            linkerSettings: [
+                .linkedFramework("ServiceManagement"),
+                .linkedFramework("IOKit")
+            ]
         ),
         .executableTarget(
             name: "CoreApp",
