@@ -13,7 +13,8 @@ public struct EditorTopBarView: View {
 
     public var body: some View {
         let activeTab = store.activePane.activeTab
-        let canZoom = store.panes.count > 1
+        let isPreviewOpen = store.isMarkdownPreviewOpen
+        let canZoom = store.panes.count > 1 && !isPreviewOpen
 
         DotfilesTopBar(theme: theme) {
             HStack(spacing: 8) {
@@ -74,6 +75,8 @@ public struct EditorTopBarView: View {
                     ) {
                         store.splitActivePane(axis: .horizontal)
                     }
+                    .disabled(isPreviewOpen)
+
                     DotfilesIconButton(
                         systemName: "rectangle.split.1x2",
                         tooltip: "Split Vertically (⇧⌘D)",
@@ -85,11 +88,13 @@ public struct EditorTopBarView: View {
                     ) {
                         store.splitActivePane(axis: .vertical)
                     }
+                    .disabled(isPreviewOpen)
+
                     DotfilesIconButton(
                         systemName: "rectangle.split.2x2",
                         tooltip: "Quad Pane (⌥⌘4)",
                         accessibilityLabel: "Quad Pane",
-                        isActive: store.panes.count == 4 && !store.isZoomed,
+                        isActive: store.panes.count == 4 && !store.isZoomed && !isPreviewOpen,
                         size: .toolbar,
                         iconSize: 12,
                         surface: .bg1,
@@ -97,16 +102,20 @@ public struct EditorTopBarView: View {
                     ) {
                         store.activateQuadPane()
                     }
+                    .disabled(isPreviewOpen)
+
                     DotfilesDivider(theme: theme, axis: .vertical)
                         .frame(height: 14)
                         .padding(.horizontal, 3)
+
                     EditorZoomTopBarButton(
-                        isZoomed: store.isZoomed,
+                        isZoomed: store.isZoomed && !isPreviewOpen,
                         canZoom: canZoom,
                         theme: theme
                     ) {
                         store.toggleZoomActivePane()
                     }
+                    .disabled(isPreviewOpen)
                 }
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
@@ -132,6 +141,23 @@ public struct EditorTopBarView: View {
                     ) {
                         store.toggleWordWrap()
                     }
+                    DotfilesIconButton(
+                        systemName: "book.pages",
+                        tooltip: isPreviewOpen
+                            ? "Close Markdown Preview (⇧⌘M)"
+                            : (activeTab.isMarkdown
+                                ? "Markdown Preview (⇧⌘M)"
+                                : "Markdown Preview (open a Markdown file to enable)"),
+                        accessibilityLabel: isPreviewOpen ? "Close Markdown Preview" : "Markdown Preview",
+                        isActive: isPreviewOpen,
+                        size: .toolbar,
+                        iconSize: 12,
+                        surface: .bgDim,
+                        theme: theme
+                    ) {
+                        store.toggleMarkdownPreview()
+                    }
+                    .disabled(!store.canToggleMarkdownPreview)
                     DotfilesIconButton(
                         systemName: store.openFilesInPanes ? "rectangle.split.3x1" : "rectangle.stack",
                         tooltip: store.openFilesInPanes

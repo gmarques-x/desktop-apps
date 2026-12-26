@@ -205,6 +205,7 @@ public final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuIte
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(makeItem("Toggle Sidebar", #selector(menuToggleSidebar), key: "s", mods: [.command, .option]))
         viewMenu.addItem(makeItem("Toggle Word Wrap", #selector(menuToggleWrap), key: "z", mods: [.option]))
+        viewMenu.addItem(makeItem("Toggle Markdown Preview", #selector(menuToggleMarkdownPreview), key: "m", mods: [.command, .shift]))
         viewMenu.addItem(makeItem("Toggle Multi-Pane Open Mode", #selector(menuToggleOpenMode), key: ""))
         viewMenu.addItem(.separator())
         viewMenu.addItem(makeItem("Bigger Text", #selector(menuFontBigger), key: "+"))
@@ -267,10 +268,14 @@ public final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuIte
             return !store.activePane.activeTab.isReadOnly && !store.activePane.activeTab.isLoading
         case #selector(menuFindNext), #selector(menuFindPrev):
             return store.activePane.activeTab.searchMatchCount > 0
+        case #selector(menuToggleMarkdownPreview):
+            return store.canToggleMarkdownPreview
+        case #selector(menuSplitH), #selector(menuSplitV), #selector(menuQuad):
+            return !store.isMarkdownPreviewOpen
         case #selector(menuToggleZoom):
-            return store.panes.count > 1
+            return store.panes.count > 1 && !store.isMarkdownPreviewOpen
         case #selector(menuFocusLeft), #selector(menuFocusRight), #selector(menuFocusUp), #selector(menuFocusDown):
-            return store.panes.count > 1 && !store.isZoomed
+            return store.panes.count > 1 && !store.isZoomed && !store.isMarkdownPreviewOpen
         default:
             return true
         }
@@ -288,6 +293,7 @@ public final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuIte
     @objc private func menuFindPrev() { activeStore?.findPrevious() }
     @objc private func menuToggleSidebar() { activeStore?.toggleSidebar() }
     @objc private func menuToggleWrap() { activeStore?.toggleWordWrap() }
+    @objc private func menuToggleMarkdownPreview() { activeStore?.toggleMarkdownPreview() }
     @objc private func menuToggleOpenMode() { activeStore?.toggleOpenFilesInPanes() }
     @objc private func menuFontBigger() { activeStore?.adjustFontSize(delta: 1) }
     @objc private func menuFontSmaller() { activeStore?.adjustFontSize(delta: -1) }

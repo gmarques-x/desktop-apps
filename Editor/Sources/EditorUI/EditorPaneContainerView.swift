@@ -122,7 +122,7 @@ public struct EditorPaneContainerView: View {
     }
 
     private func tabBar(isActivePane: Bool) -> some View {
-        let canDragPane = store.panes.count > 1 && !store.isZoomed
+        let canDragPane = store.panes.count > 1 && !store.isZoomed && !store.isMarkdownPreviewOpen
         let isPaneMode = store.openFilesInPanes
         let trailingInset: CGFloat = (isPaneMode || store.panes.count > 1) ? 32 : 0
         let activeTab = pane.activeTab
@@ -480,10 +480,16 @@ public struct EditorPaneContainerView: View {
             Spacer()
 
             Menu {
-                Button("Auto-Detect") { tab.languageOverride = nil }
+                Button("Auto-Detect") {
+                    tab.languageOverride = nil
+                    store.syncMarkdownPreviewIfNeeded()
+                }
                 Divider()
                 ForEach(EditorLanguage.allCases) { lang in
-                    Button(lang.displayName) { tab.languageOverride = lang }
+                    Button(lang.displayName) {
+                        tab.languageOverride = lang
+                        store.syncMarkdownPreviewIfNeeded()
+                    }
                 }
             } label: {
                 Text(tab.effectiveLanguage.displayName)

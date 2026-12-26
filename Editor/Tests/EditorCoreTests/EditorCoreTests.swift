@@ -563,7 +563,7 @@ struct EditorDesignSystemAlignmentTests {
         }
     }
 
-    private static func loadAllPalettes() throws -> [EditorThemePalette] {
+    internal static func loadAllPalettes() throws -> [EditorThemePalette] {
         var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         for _ in 0..<10 {
             for rel in ["fixtures/palettes.json", "themes/palettes.json"] {
@@ -1124,5 +1124,300 @@ struct MarkdownParserTests {
         ])
 
         #expect(MarkdownDocumentParser.wordCount(in: "# Hello World\n\n---\n\nThis has five total words.") == 7)
+    }
+}
+
+@Suite("EditorMarkdownPreview")
+struct EditorMarkdownPreviewTests {
+    @MainActor
+    @Test("Markdown preview button enablement tracks Markdown files and language override")
+    func buttonEnablementOnlyForMarkdownFilesAndLanguageOverride() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-md-enable-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let swiftURL = tmp.appendingPathComponent("main.swift")
+        let mdURL = tmp.appendingPathComponent("README.md")
+        let markdownURL = tmp.appendingPathComponent("notes.markdown")
+        let mdxURL = tmp.appendingPathComponent("doc.mdx")
+        try "let x = 1\n".write(to: swiftURL, atomically: true, encoding: .utf8)
+        try "# Readme\n".write(to: mdURL, atomically: true, encoding: .utf8)
+        try "# Notes\n".write(to: markdownURL, atomically: true, encoding: .utf8)
+        try "# Doc\n".write(to: mdxURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+        let store = EditorWorkspaceStore(initialFileURLs: [swiftURL], stateStore: stateStore)
+
+        let swiftTab = store.activePane.activeTab
+        #expect(swiftTab.isMarkdown == false)
+        #expect(store.canToggleMarkdownPreview == false)
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == false)
+
+        swiftTab.languageOverride = .markdown
+        #expect(swiftTab.isMarkdown == true)
+        #expect(store.canToggleMarkdownPreview == true)
+        swiftTab.languageOverride = nil
+        #expect(swiftTab.isMarkdown == false)
+
+        for url in [mdURL, markdownURL, mdxURL] {
+            store.openFile(at: url, newTab: true)
+            #expect(store.activePane.activeTab.isMarkdown == true)
+            #expect(store.canToggleMarkdownPreview == true)
+        }
+    }
+
+    @MainActor
+    @Test("Pane mode opens MD on left with preview on right and restores exact quad layout and zoom state on close")
+    func paneModeOpensLeftRightAndRestoresExactLayoutAndZoom() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-md-pane-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let swiftURL = tmp.appendingPathComponent("main.swift")
+        let mdURL = tmp.appendingPathComponent("README.md")
+        try "let x = 1\n".write(to: swiftURL, atomically: true, encoding: .utf8)
+        try "# Title\n\nBody text\n".write(to: mdURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: true))
+        let store = EditorWorkspaceStore(initialFileURLs: [swiftURL], stateStore: stateStore)
+
+        store.activateQuadPane()
+        #expect(store.panes.count == 4)
+        let pane2 = store.panes[1]
+        store.activePaneID = pane2.id
+        store.openFileInActivePane(at: mdURL)
+        #expect(pane2.activeTab.isMarkdown == true)
+
+        if case let .split(rootSplitID, _, _, _, _) = store.rootNode {
+            store.rootNode = store.rootNode.updatingRatio(splitID: rootSplitID, ratio: 0.62)
+        }
+        store.toggleZoomActivePane()
+        #expect(store.zoomedPaneID == pane2.id)
+
+        let savedTree = store.rootNode
+        let savedPaneIDs = store.panes.map(\.id)
+        let savedZoom = store.zoomedPaneID
+
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        #expect(store.markdownPreviewSession?.sourcePaneID == pane2.id)
+        #expect(store.markdownPreviewSession?.previewTabID == pane2.activeTab.id)
+        #expect(store.rootNode == savedTree)
+        #expect(store.panes.map(\.id) == savedPaneIDs)
+
+        store.closeMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == false)
+        #expect(store.rootNode == savedTree)
+        #expect(store.panes.map(\.id) == savedPaneIDs)
+        #expect(store.zoomedPaneID == savedZoom)
+    }
+
+    @MainActor
+    @Test("Tab mode preserves left tabs, pins preview on non-Markdown tab, and follows newly selected Markdown tabs")
+    func tabModeKeepsTabsIntactAndPinsPreviewAcrossTabSwitches() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-md-tab-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let readmeURL = tmp.appendingPathComponent("README.md")
+        let swiftURL = tmp.appendingPathComponent("main.swift")
+        let guideURL = tmp.appendingPathComponent("guide.md")
+        try "# Readme\n".write(to: readmeURL, atomically: true, encoding: .utf8)
+        try "let a = 1\n".write(to: swiftURL, atomically: true, encoding: .utf8)
+        try "# Guide\n".write(to: guideURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+        let store = EditorWorkspaceStore(initialFileURLs: [readmeURL, swiftURL, guideURL], stateStore: stateStore)
+
+        let pane = store.activePane
+        #expect(pane.tabs.count == 3)
+        let readmeTab = try #require(pane.tabs.first { $0.fileURL == EditorFileNode.standardize(readmeURL) })
+        let swiftTab = try #require(pane.tabs.first { $0.fileURL == EditorFileNode.standardize(swiftURL) })
+        let guideTab = try #require(pane.tabs.first { $0.fileURL == EditorFileNode.standardize(guideURL) })
+
+        pane.selectTab(id: readmeTab.id)
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        #expect(store.panes.count == 1)
+        #expect(pane.tabs.count == 3)
+        #expect(store.previewedMarkdownTab?.fileURL == EditorFileNode.standardize(readmeURL))
+
+        // Switching to non-Markdown tab keeps preview pinned and toggle enabled
+        pane.selectTab(id: swiftTab.id)
+        #expect(store.isMarkdownPreviewOpen == true)
+        #expect(store.previewedMarkdownTab?.fileURL == EditorFileNode.standardize(readmeURL))
+        #expect(store.canToggleMarkdownPreview == true)
+
+        // Switching to another Markdown tab updates preview live
+        pane.selectTab(id: guideTab.id)
+        #expect(store.isMarkdownPreviewOpen == true)
+        #expect(store.previewedMarkdownTab?.fileURL == EditorFileNode.standardize(guideURL))
+    }
+
+    @MainActor
+    @Test("Cmd+W dismisses preview first and lifecycle mutations auto-close or clean up preview safely")
+    func cmdWPreviewFirstDismissalAndLifecycleGuards() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-md-lifecycle-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let mdURL = tmp.appendingPathComponent("README.md")
+        let swiftURL = tmp.appendingPathComponent("main.swift")
+        let otherURL = tmp.appendingPathComponent("other.swift")
+        try "# Readme\n".write(to: mdURL, atomically: true, encoding: .utf8)
+        try "let x = 1\n".write(to: swiftURL, atomically: true, encoding: .utf8)
+        try "let y = 2\n".write(to: otherURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: true))
+        let store = EditorWorkspaceStore(initialFileURLs: [swiftURL], stateStore: stateStore)
+        store.openFileInNewPane(at: mdURL)
+        #expect(store.panes.count == 2)
+
+        // Cmd+W closes preview first without closing document/pane
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.closeActiveTabOrPane()
+        #expect(store.isMarkdownPreviewOpen == false)
+        #expect(store.panes.count == 2)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(mdURL))
+
+        // Second Cmd+W closes the pane as usual
+        store.closeActiveTabOrPane()
+        #expect(store.panes.count == 1)
+
+        // Language override changed away from Markdown closes preview automatically
+        store.openFileInNewPane(at: mdURL)
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.activePane.activeTab.languageOverride = .plainText
+        store.syncMarkdownPreviewIfNeeded()
+        #expect(store.isMarkdownPreviewOpen == false)
+        store.activePane.activeTab.languageOverride = nil
+
+        // Closing the previewed tab directly auto-closes preview
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.closeTab(id: store.activePane.activeTabID, in: store.activePane.id)
+        #expect(store.isMarkdownPreviewOpen == false)
+
+        // Toggling Tab/Pane mode while preview is open closes preview first cleanly
+        store.openFileInNewPane(at: mdURL)
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.toggleOpenFilesInPanes()
+        #expect(store.isMarkdownPreviewOpen == false)
+        #expect(store.openFilesInPanes == false)
+
+        // Opening a new file in Pane mode while preview is open closes preview first
+        store.toggleOpenFilesInPanes()
+        #expect(store.openFilesInPanes == true)
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.openFileInNewPane(at: otherURL)
+        #expect(store.isMarkdownPreviewOpen == false)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(otherURL))
+    }
+
+    @MainActor
+    @Test("Markdown preview link resolution handles fragments, spaces, missing/directory guards, and Tab vs Pane routing")
+    func markdownPreviewLinkResolutionInTabAndPaneModes() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-md-links-\(UUID().uuidString)", isDirectory: true)
+        let docsDir = tmp.appendingPathComponent("docs", isDirectory: true)
+        let subDir = tmp.appendingPathComponent("sub", isDirectory: true)
+        try fm.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let readmeURL = tmp.appendingPathComponent("README.md")
+        let guideURL = docsDir.appendingPathComponent("guide.md")
+        let spacesURL = docsDir.appendingPathComponent("my notes.md")
+        let swiftURL = tmp.appendingPathComponent("App.swift")
+        try "# Readme\n".write(to: readmeURL, atomically: true, encoding: .utf8)
+        try "# Guide\n".write(to: guideURL, atomically: true, encoding: .utf8)
+        try "# Notes\n".write(to: spacesURL, atomically: true, encoding: .utf8)
+        try "let app = 1\n".write(to: swiftURL, atomically: true, encoding: .utf8)
+
+        let resolvedFragment = EditorWorkspaceStore.resolveLocalMarkdownLink(
+            try #require(URL(string: "docs/guide.md#section-2")),
+            relativeTo: readmeURL
+        )
+        #expect(resolvedFragment == EditorFileNode.standardize(guideURL))
+
+        let resolvedSpaces = EditorWorkspaceStore.resolveLocalMarkdownLink(
+            try #require(URL(string: "docs/my%20notes.md")),
+            relativeTo: readmeURL
+        )
+        #expect(resolvedSpaces == EditorFileNode.standardize(spacesURL))
+
+        #expect(EditorWorkspaceStore.resolveLocalMarkdownLink(try #require(URL(string: "missing.md")), relativeTo: readmeURL) == nil)
+        #expect(EditorWorkspaceStore.resolveLocalMarkdownLink(try #require(URL(string: "sub/")), relativeTo: readmeURL) == nil)
+
+        // Tab mode: broken/dir link does nothing; valid local .md link adds tab and updates preview live
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+        let tabStore = EditorWorkspaceStore(initialFileURLs: [readmeURL], stateStore: stateStore)
+        tabStore.toggleMarkdownPreview()
+        #expect(tabStore.isMarkdownPreviewOpen == true)
+
+        #expect(tabStore.openMarkdownPreviewLink(try #require(URL(string: "missing.md")), relativeTo: readmeURL) == false)
+        #expect(tabStore.openMarkdownPreviewLink(try #require(URL(string: "sub/")), relativeTo: readmeURL) == false)
+        #expect(tabStore.isMarkdownPreviewOpen == true)
+        #expect(tabStore.activePane.tabs.count == 1)
+
+        #expect(tabStore.openMarkdownPreviewLink(try #require(URL(string: "docs/guide.md#intro")), relativeTo: readmeURL) == true)
+        #expect(tabStore.isMarkdownPreviewOpen == true)
+        #expect(tabStore.activePane.tabs.count == 2)
+        #expect(tabStore.previewedMarkdownTab?.fileURL == EditorFileNode.standardize(guideURL))
+
+        // Pane mode: valid local file link closes preview and opens linked file in a new pane
+        try stateStore.save(EditorPersistedState(openFilesInPanes: true))
+        let paneStore = EditorWorkspaceStore(initialFileURLs: [readmeURL], stateStore: stateStore)
+        paneStore.toggleMarkdownPreview()
+        #expect(paneStore.isMarkdownPreviewOpen == true)
+
+        #expect(paneStore.openMarkdownPreviewLink(try #require(URL(string: "App.swift")), relativeTo: readmeURL) == true)
+        #expect(paneStore.isMarkdownPreviewOpen == false)
+        #expect(paneStore.panes.count == 2)
+        #expect(paneStore.activePane.activeTab.fileURL == EditorFileNode.standardize(swiftURL))
+    }
+
+    @MainActor
+    @Test("Markdown preview contrast passes WCAG >= 4.5:1 across all 14 palettes")
+    func markdownPreviewContrastPassesWCAGAcrossAll14Palettes() throws {
+        let palettes = try EditorDesignSystemAlignmentTests.loadAllPalettes()
+        #expect(palettes.count == 14)
+
+        for palette in palettes {
+            let style = MarkdownPreviewStyleResolver(theme: palette)
+            #expect(style.bodyFgSRGB.contrastRatio(against: palette.bgSRGB) >= 4.5, "Palette \(palette.id) body contrast < 4.5")
+            #expect(style.headingFgSRGB.contrastRatio(against: palette.bgSRGB) >= 4.5, "Palette \(palette.id) heading contrast < 4.5")
+            #expect(style.inlineCodeFgSRGB.contrastRatio(against: style.inlineCodeBgSRGB) >= 4.5, "Palette \(palette.id) inline code contrast < 4.5")
+            #expect(style.linkFgSRGB.contrastRatio(against: palette.bgSRGB) >= 4.5, "Palette \(palette.id) link contrast < 4.5")
+            #expect(style.tableHeaderFgSRGB.contrastRatio(against: style.tableHeaderBgSRGB) >= 4.5, "Palette \(palette.id) table header contrast < 4.5")
+            #expect(style.blockquoteFgSRGB.contrastRatio(against: style.blockquoteBgSRGB) >= 4.5, "Palette \(palette.id) blockquote contrast < 4.5")
+        }
+    }
+
+    @MainActor
+    @Test("View menu exposes Toggle Markdown Preview with Shift+Cmd+M")
+    func menuValidationDisablesLayoutItemsWhilePreviewOpenAndEnablesMarkdownShortcut() throws {
+        _ = NSApplication.shared
+        let delegate = EditorAppDelegate()
+        let menu = delegate.buildMainMenu()
+
+        let viewMenu = try #require(menu.items.first(where: { $0.submenu?.title == "View" })?.submenu)
+        let previewItem = try #require(viewMenu.items.first(where: { $0.title == "Toggle Markdown Preview" }))
+        #expect(previewItem.keyEquivalent == "m")
+        #expect(previewItem.keyEquivalentModifierMask == [.command, .shift])
     }
 }

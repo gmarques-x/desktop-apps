@@ -63,6 +63,10 @@ public final class EditorTabModel: Identifiable {
         return EditorLanguage.detect(for: fileURL, firstLine: firstLine)
     }
 
+    public var isMarkdown: Bool {
+        effectiveLanguage == .markdown
+    }
+
     public var displayPath: String? {
         guard let fileURL else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -148,6 +152,7 @@ public final class EditorPaneModel: Identifiable {
         isPromptingFilename = false
         saveError = nil
         store?.syncSidebarToActiveFile()
+        store?.syncMarkdownPreviewIfNeeded()
     }
 
     @discardableResult
@@ -159,6 +164,7 @@ public final class EditorPaneModel: Identifiable {
         }
         isPromptingFilename = false
         store?.syncSidebarToActiveFile()
+        store?.syncMarkdownPreviewIfNeeded()
         return true
     }
 
@@ -532,6 +538,18 @@ public enum EditorPendingCloseAction: Equatable, Sendable {
     case activateQuadPane
 }
 
+public struct MarkdownPreviewSession: Equatable, Sendable {
+    public let sourcePaneID: UUID
+    public var previewTabID: UUID
+    public let previousZoomedPaneID: UUID?
+
+    public init(sourcePaneID: UUID, previewTabID: UUID, previousZoomedPaneID: UUID?) {
+        self.sourcePaneID = sourcePaneID
+        self.previewTabID = previewTabID
+        self.previousZoomedPaneID = previousZoomedPaneID
+    }
+}
+
 @MainActor
 @Observable
 public final class EditorWorkspaceStore {
@@ -584,6 +602,12 @@ public final class EditorWorkspaceStore {
     public var sidebarResizeStartWidth: CGFloat = 240
     public var alertErrorMessage: String?
 
+    public var markdownPreviewSession: MarkdownPreviewSession?
+    public var markdownPreviewSplitRatio: Double = 0.5
+    public var hoveredMarkdownDivider: Bool = false
+    public var isDraggingMarkdownDivider: Bool = false
+    public var activeMarkdownDividerDragStartRatio: Double = 0.5
+
     @ObservationIgnored private let stateStore: EditorStateStore
     @ObservationIgnored private var untitledCounter: Int = 1
     @ObservationIgnored private var settlingResetTask: Task<Void, Never>?
@@ -626,7 +650,149 @@ public final class EditorWorkspaceStore {
     }
 
     public var isZoomed: Bool {
-        zoomedPaneID != nil && panes.count > 1
+        zoomedPaneID != nil && panes.count > 1 && markdownPreviewSession == nil
+    }
+
+    public var isMarkdownPreviewOpen: Bool {
+        markdownPreviewSession != nil
+    }
+
+    public var canToggleMarkdownPreview: Bool {
+        isMarkdownPreviewOpen || activePane.activeTab.isMarkdown
+    }
+
+    public var previewedMarkdownTab: EditorTabModel? {
+        guard let session = markdownPreviewSession,
+              let sourcePane = panes.first(where: { $0.id == session.sourcePaneID }) else {
+            return nil
+        }
+        if let pinned = sourcePane.tabs.first(where: { $0.id == session.previewTabID }), pinned.isMarkdown {
+            return pinned
+        }
+        if sourcePane.activeTab.isMarkdown {
+            return sourcePane.activeTab
+        }
+        return nil
+    }
+
+    public func toggleMarkdownPreview() {
+        if isMarkdownPreviewOpen {
+            closeMarkdownPreview()
+        } else {
+            openMarkdownPreview()
+        }
+    }
+
+    public func openMarkdownPreview() {
+        let pane = activePane
+        let tab = pane.activeTab
+        guard tab.isMarkdown else { return }
+        let previousZoom = markdownPreviewSession?.previousZoomedPaneID ?? zoomedPaneID
+        DotfilesMotion.withReducedMotion(
+            DotfilesMotion.systemReduceMotion,
+            animation: DotfilesMotion.springStandard
+        ) {
+            markdownPreviewSession = MarkdownPreviewSession(
+                sourcePaneID: pane.id,
+                previewTabID: tab.id,
+                previousZoomedPaneID: previousZoom
+            )
+            activePaneID = pane.id
+        }
+    }
+
+    public func closeMarkdownPreview() {
+        guard let session = markdownPreviewSession else { return }
+        DotfilesMotion.withReducedMotion(
+            DotfilesMotion.systemReduceMotion,
+            animation: DotfilesMotion.springStandard
+        ) {
+            markdownPreviewSession = nil
+            if let prevZoom = session.previousZoomedPaneID,
+               panes.count > 1,
+               panes.contains(where: { $0.id == prevZoom }) {
+                zoomedPaneID = prevZoom
+            } else {
+                zoomedPaneID = nil
+            }
+            if panes.contains(where: { $0.id == session.sourcePaneID }) {
+                activePaneID = session.sourcePaneID
+            }
+        }
+    }
+
+    public func syncMarkdownPreviewIfNeeded() {
+        guard var session = markdownPreviewSession else { return }
+        guard let sourcePane = panes.first(where: { $0.id == session.sourcePaneID }) else {
+            closeMarkdownPreview()
+            return
+        }
+        if sourcePane.activeTab.isMarkdown {
+            if session.previewTabID != sourcePane.activeTab.id {
+                session.previewTabID = sourcePane.activeTab.id
+                markdownPreviewSession = session
+            }
+            return
+        }
+        if let pinned = sourcePane.tabs.first(where: { $0.id == session.previewTabID }), pinned.isMarkdown {
+            return
+        }
+        closeMarkdownPreview()
+    }
+
+    public static func resolveLocalMarkdownLink(_ rawURL: URL, relativeTo baseFileURL: URL?) -> URL? {
+        if let scheme = rawURL.scheme?.lowercased(), scheme != "file" {
+            return nil
+        }
+        let rawPath: String
+        if let components = URLComponents(url: rawURL, resolvingAgainstBaseURL: false), !components.path.isEmpty {
+            rawPath = components.path
+        } else if !rawURL.path.isEmpty {
+            rawPath = rawURL.path
+        } else {
+            return nil
+        }
+
+        let candidate: URL
+        if rawPath.hasPrefix("/") {
+            candidate = URL(fileURLWithPath: rawPath)
+        } else if rawPath.hasPrefix("~") {
+            candidate = URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath)
+        } else if let baseDir = baseFileURL?.deletingLastPathComponent() {
+            candidate = baseDir.appendingPathComponent(rawPath)
+        } else {
+            return nil
+        }
+
+        let std = EditorFileNode.standardize(candidate)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: std.path, isDirectory: &isDir), !isDir.boolValue else {
+            return nil
+        }
+        return std
+    }
+
+    @discardableResult
+    public func openMarkdownPreviewLink(_ url: URL, relativeTo baseFileURL: URL?) -> Bool {
+        if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+            return NSWorkspace.shared.open(url)
+        }
+        guard let localURL = Self.resolveLocalMarkdownLink(url, relativeTo: baseFileURL) else {
+            return false
+        }
+        if openFilesInPanes {
+            if isMarkdownPreviewOpen {
+                closeMarkdownPreview()
+            }
+            openFileInNewPane(at: localURL, focusNewPane: true)
+        } else {
+            if let sourceID = markdownPreviewSession?.sourcePaneID,
+               panes.contains(where: { $0.id == sourceID }) {
+                activePaneID = sourceID
+            }
+            openFile(at: localURL, newTab: true)
+        }
+        return true
     }
 
     public func persistState() {
@@ -666,6 +832,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func splitActivePane(axis: EditorSplitAxis) {
+        guard !isMarkdownPreviewOpen else { return }
         let srcTab = activePane.activeTab
         let cloneTab: EditorTabModel
         if let url = srcTab.fileURL {
@@ -691,6 +858,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func activateQuadPane(force: Bool = false) {
+        guard !isMarkdownPreviewOpen else { return }
         let srcTab = activePane.activeTab
         let srcURL = srcTab.fileURL
         let quad = EditorSplitNode.quadLayout(existingPaneIDs: rootNode.allPaneIDs)
@@ -733,6 +901,7 @@ public final class EditorWorkspaceStore {
     }
 
     public func toggleZoomActivePane() {
+        guard !isMarkdownPreviewOpen else { return }
         guard panes.count > 1 else { zoomedPaneID = nil; return }
         DotfilesMotion.withReducedMotion(
             DotfilesMotion.systemReduceMotion,
@@ -813,6 +982,9 @@ public final class EditorWorkspaceStore {
             pendingCloseAction = .closePane(paneID: id)
             return
         }
+        if markdownPreviewSession?.sourcePaneID == id {
+            closeMarkdownPreview()
+        }
         guard let nextTree = rootNode.removing(paneID: id) else { return }
         DotfilesMotion.withReducedMotion(
             DotfilesMotion.systemReduceMotion,
@@ -851,6 +1023,7 @@ public final class EditorWorkspaceStore {
         pane.saveError = nil
         sidebar.selectedFilePath = nil
         fresh.editorFocusTrigger &+= 1
+        syncMarkdownPreviewIfNeeded()
     }
 
     public func closeOtherTabs(keeping tabID: UUID, in paneID: UUID, force: Bool = false) {
@@ -867,9 +1040,14 @@ public final class EditorWorkspaceStore {
         pane.isPromptingFilename = false
         pane.saveError = nil
         syncSidebarToActiveFile()
+        syncMarkdownPreviewIfNeeded()
     }
 
     public func closeActiveTabOrPane() {
+        if isMarkdownPreviewOpen {
+            closeMarkdownPreview()
+            return
+        }
         closeTab(id: activePane.activeTabID, in: activePane.id)
     }
 
@@ -1061,6 +1239,7 @@ public final class EditorWorkspaceStore {
         }
         tab.editorFocusTrigger &+= 1
         sidebar.revealFile(at: std)
+        syncMarkdownPreviewIfNeeded()
     }
 
     public func presentOpenPanel() {
@@ -1168,6 +1347,7 @@ public final class EditorWorkspaceStore {
             tab.fileURL = EditorFileNode.standardize(url)
             tab.savedText = tab.text
             tab.errorMessage = nil
+            syncMarkdownPreviewIfNeeded()
             return true
         } catch {
             alertErrorMessage = "Could not save “\(url.lastPathComponent)”: \(error.localizedDescription)"
@@ -1213,6 +1393,7 @@ public final class EditorWorkspaceStore {
         }
         tab.editorFocusTrigger &+= 1
         sidebar.revealFile(at: std)
+        syncMarkdownPreviewIfNeeded()
     }
 
     public func openFileInNewPane(
@@ -1220,6 +1401,9 @@ public final class EditorWorkspaceStore {
         focusNewPane: Bool = true,
         allowDuplicateActivePane: Bool = false
     ) {
+        if isMarkdownPreviewOpen && openFilesInPanes {
+            closeMarkdownPreview()
+        }
         let std = EditorFileNode.standardize(url)
         let existingPane: EditorPaneModel? = allowDuplicateActivePane
             ? panes.first(where: { $0.id != activePaneID && $0.activeTab.fileURL == std })
@@ -1272,6 +1456,9 @@ public final class EditorWorkspaceStore {
     }
 
     public func toggleOpenFilesInPanes() {
+        if isMarkdownPreviewOpen {
+            closeMarkdownPreview()
+        }
         let switchingToTabs = openFilesInPanes
         let orderedIDs = rootNode.allPaneIDs
         let orderedPanes = orderedIDs.compactMap { id in panes.first(where: { $0.id == id }) }

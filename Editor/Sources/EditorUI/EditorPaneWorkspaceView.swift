@@ -15,14 +15,24 @@ public struct EditorPaneWorkspaceView: View {
         GeometryReader { geo in
             let innerSize = CGSize(width: max(0, geo.size.width - 12), height: max(0, geo.size.height - 12))
             let activeTree = store.dragController.previewTree ?? store.rootNode
-            let isZoomed = store.isZoomed
+            let previewSession = store.markdownPreviewSession
+            let isZoomed = store.isZoomed && previewSession == nil
             let layout = EditorLayoutGeometry.compute(
                 node: activeTree,
                 in: CGRect(origin: .zero, size: innerSize),
                 gap: 6,
                 zoomedPaneID: isZoomed ? store.zoomedPaneID : nil
             )
-            let draggingID = store.dragController.draggingPaneID
+            let gap: CGFloat = 6
+            let previewRatio = CGFloat(EditorSplitNode.clampRatio(store.markdownPreviewSplitRatio))
+            let availablePreviewWidth = max(0, innerSize.width - gap)
+            let leftPreviewWidth = (availablePreviewWidth * previewRatio).rounded(.toNearestOrAwayFromZero)
+            let rightPreviewWidth = max(0, availablePreviewWidth - leftPreviewWidth)
+            let leftPreviewRect = CGRect(x: 0, y: 0, width: leftPreviewWidth, height: innerSize.height)
+            let rightPreviewRect = CGRect(x: leftPreviewWidth + gap, y: 0, width: rightPreviewWidth, height: innerSize.height)
+            let previewDividerFrame = CGRect(x: leftPreviewWidth, y: 0, width: gap, height: innerSize.height)
+
+            let draggingID = previewSession == nil ? store.dragController.draggingPaneID : nil
             let translation = store.dragController.dragTranslation
 
             ZStack(alignment: .topLeading) {
@@ -44,13 +54,22 @@ public struct EditorPaneWorkspaceView: View {
 
                 ForEach(store.panes, id: \.id) { pane in
                     let isBeingDragged = (pane.id == draggingID)
-                    let baseRect = isBeingDragged
-                        ? (store.dragController.baseRects[pane.id] ?? layout.paneRects[pane.id] ?? .zero)
-                        : (layout.paneRects[pane.id] ?? .zero)
+                    let isPreviewSource = previewSession?.sourcePaneID == pane.id
+                    let isHiddenByPreview = previewSession != nil && !isPreviewSource
+                    let isHiddenByZoom = isHiddenByPreview || (isZoomed && store.zoomedPaneID != pane.id)
+                    let isZoomedTarget = isZoomed && store.zoomedPaneID == pane.id
+
+                    let baseRect: CGRect = {
+                        if isPreviewSource {
+                            return leftPreviewRect
+                        }
+                        if isBeingDragged {
+                            return store.dragController.baseRects[pane.id] ?? layout.paneRects[pane.id] ?? .zero
+                        }
+                        return layout.paneRects[pane.id] ?? .zero
+                    }()
                     let originX = isBeingDragged ? (baseRect.minX + translation.width) : baseRect.minX
                     let originY = isBeingDragged ? (baseRect.minY + translation.height) : baseRect.minY
-                    let isHiddenByZoom = isZoomed && store.zoomedPaneID != pane.id
-                    let isZoomedTarget = isZoomed && store.zoomedPaneID == pane.id
 
                     EditorPaneContainerView(
                         store: store,
@@ -70,7 +89,7 @@ public struct EditorPaneWorkspaceView: View {
                     .allowsHitTesting(!isHiddenByZoom && (!store.dragController.isDragging || isBeingDragged))
                     .offset(x: originX, y: originY)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
-                    .zIndex(isBeingDragged ? 100 : (pane.id == store.settlingPaneID ? 90 : (isZoomedTarget ? 50 : 10)))
+                    .zIndex(isBeingDragged ? 100 : (pane.id == store.settlingPaneID ? 90 : (isPreviewSource || isZoomedTarget ? 50 : 10)))
                     .animation(
                         DotfilesMotion.animation(DotfilesMotion.springQuick, reduceMotion: reduceMotion),
                         value: isBeingDragged
@@ -81,7 +100,27 @@ public struct EditorPaneWorkspaceView: View {
                     )
                 }
 
-                if !store.dragController.isDragging && !isZoomed {
+                if previewSession != nil, let previewTab = store.previewedMarkdownTab {
+                    EditorMarkdownPreviewPaneView(
+                        store: store,
+                        tab: previewTab,
+                        theme: theme
+                    )
+                    .frame(width: max(0, rightPreviewRect.width), height: max(0, rightPreviewRect.height))
+                    .offset(x: rightPreviewRect.minX, y: rightPreviewRect.minY)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .trailing)))
+                    .zIndex(55)
+
+                    EditorMarkdownDividerHandle(
+                        frame: previewDividerFrame,
+                        totalWidth: innerSize.width,
+                        store: store,
+                        theme: theme
+                    )
+                    .zIndex(60)
+                }
+
+                if !store.dragController.isDragging && !isZoomed && previewSession == nil {
                     ForEach(layout.dividers) { divider in
                         EditorSplitDividerHandle(divider: divider, store: store, theme: theme)
                             .zIndex(30)
@@ -106,6 +145,59 @@ public struct EditorPaneWorkspaceView: View {
                 if store.workspaceSize != inner { store.workspaceSize = inner }
             }
         }
+    }
+}
+
+private struct EditorMarkdownDividerHandle: View {
+    let frame: CGRect
+    let totalWidth: CGFloat
+    @Bindable var store: EditorWorkspaceStore
+    let theme: EditorThemePalette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isHovered = store.hoveredMarkdownDivider
+        let isDragging = store.isDraggingMarkdownDivider
+        let hitW = max(frame.width, 10)
+
+        ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(isDragging || isHovered ? theme.accentColor.opacity(0.85) : Color.clear)
+                .frame(width: 2.5, height: max(24, frame.height * 0.25))
+        }
+        .frame(width: max(0, hitW), height: max(0, frame.height))
+        .background(EditorCursorArea(.resizeLeftRight))
+        .offset(x: frame.midX - max(0, hitW) / 2, y: frame.minY)
+        .onHover { hovering in
+            store.hoveredMarkdownDivider = hovering
+        }
+        .onTapGesture(count: 2) {
+            DotfilesMotion.withReducedMotion(
+                reduceMotion,
+                animation: DotfilesMotion.springStandard
+            ) {
+                store.markdownPreviewSplitRatio = 0.5
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named("editorWorkspace"))
+                .onChanged { value in
+                    if !store.isDraggingMarkdownDivider {
+                        store.isDraggingMarkdownDivider = true
+                        store.activeMarkdownDividerDragStartRatio = store.markdownPreviewSplitRatio
+                    }
+                    let avail = max(1, totalWidth - 6)
+                    let deltaRatio = Double(value.translation.width / avail)
+                    store.markdownPreviewSplitRatio = EditorSplitNode.clampRatio(
+                        store.activeMarkdownDividerDragStartRatio + deltaRatio
+                    )
+                }
+                .onEnded { _ in
+                    store.isDraggingMarkdownDivider = false
+                }
+        )
     }
 }
 
