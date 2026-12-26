@@ -248,24 +248,52 @@ public enum MarkdownDocumentParser {
     // MARK: - Frontmatter
 
     private static func consumeFrontmatter(lines: [String]) -> (code: String, nextIndex: Int)? {
-        guard lines.count >= 3, lines[0].trimmingCharacters(in: .whitespaces) == "---" else {
+        guard lines.count >= 3,
+              lines[0].trimmingCharacters(in: .whitespaces) == "---",
+              !isBlank(lines[1]) else {
             return nil
         }
         var endIdx: Int?
         var hasKeyValue = false
         for j in 1..<lines.count {
-            let trimmed = lines[j].trimmingCharacters(in: .whitespaces)
+            let line = lines[j]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed == "---" || trimmed == "..." {
                 endIdx = j
                 break
             }
-            if trimmed.contains(":") {
-                hasKeyValue = true
+            if isBlank(line) {
+                return nil
             }
+            if line.hasPrefix(" ") || line.hasPrefix("\t") {
+                continue
+            }
+            if trimmed.hasPrefix("#") {
+                continue
+            }
+            if isTopLevelYAMLKeyLine(trimmed) {
+                hasKeyValue = true
+                continue
+            }
+            return nil
         }
-        guard let endIdx, hasKeyValue else { return nil }
+        guard let endIdx, endIdx > 1, hasKeyValue else { return nil }
         let body = lines[1..<endIdx].joined(separator: "\n")
         return (body, endIdx + 1)
+    }
+
+    private static func isTopLevelYAMLKeyLine(_ trimmed: String) -> Bool {
+        guard let colonIdx = trimmed.firstIndex(of: ":"), colonIdx > trimmed.startIndex else {
+            return false
+        }
+        let afterColon = trimmed.index(after: colonIdx)
+        if afterColon < trimmed.endIndex && trimmed[afterColon] != " " && trimmed[afterColon] != "\t" {
+            return false
+        }
+        let key = trimmed[..<colonIdx]
+        return key.allSatisfy { ch in
+            ch.isLetter || ch.isNumber || ch == "_" || ch == "-" || ch == "."
+        }
     }
 
     // MARK: - Helpers
@@ -412,16 +440,73 @@ public enum MarkdownDocumentParser {
     private static func parseStandaloneImage(_ line: String) -> (alt: String, source: String)? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("![") else { return nil }
-        guard let closeBracket = trimmed.firstIndex(of: "]") else { return nil }
-        let afterBracket = trimmed.index(after: closeBracket)
-        guard afterBracket < trimmed.endIndex, trimmed[afterBracket] == "(", trimmed.hasSuffix(")") else {
+
+        // Find first unescaped closing bracket ']'
+        let altStart = trimmed.index(trimmed.startIndex, offsetBy: 2)
+        var scan = altStart
+        var closeBracket: String.Index?
+        var escaping = false
+        while scan < trimmed.endIndex {
+            let ch = trimmed[scan]
+            if escaping {
+                escaping = false
+            } else if ch == "\\" {
+                escaping = true
+            } else if ch == "]" {
+                closeBracket = scan
+                break
+            }
+            scan = trimmed.index(after: scan)
+        }
+        guard let closeBracket else { return nil }
+
+        let openParen = trimmed.index(after: closeBracket)
+        guard openParen < trimmed.endIndex, trimmed[openParen] == "(" else {
             return nil
         }
-        let altStart = trimmed.index(trimmed.startIndex, offsetBy: 2)
+
+        // Walk to matching ')' respecting quotes, escapes, and balanced nested parentheses
+        let innerStart = trimmed.index(after: openParen)
+        var idx = innerStart
+        var parenDepth = 1
+        var activeQuote: Character?
+        var inAngle = false
+        escaping = false
+        var closeParen: String.Index?
+
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if escaping {
+                escaping = false
+            } else if ch == "\\" {
+                escaping = true
+            } else if let q = activeQuote {
+                if ch == q { activeQuote = nil }
+            } else if inAngle {
+                if ch == ">" { inAngle = false }
+            } else if ch == "\"" || ch == "'" {
+                activeQuote = ch
+            } else if ch == "<" && idx == innerStart {
+                inAngle = true
+            } else if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                parenDepth -= 1
+                if parenDepth == 0 {
+                    closeParen = idx
+                    break
+                }
+            }
+            idx = trimmed.index(after: idx)
+        }
+
+        // Must end right at the matching ')' with no trailing content on the line
+        guard let closeParen, trimmed.index(after: closeParen) == trimmed.endIndex else {
+            return nil
+        }
+
         let alt = String(trimmed[altStart..<closeBracket])
-        let innerStart = trimmed.index(after: afterBracket)
-        let innerEnd = trimmed.index(before: trimmed.endIndex)
-        let inside = String(trimmed[innerStart..<innerEnd]).trimmingCharacters(in: .whitespaces)
+        let inside = String(trimmed[innerStart..<closeParen]).trimmingCharacters(in: .whitespaces)
         guard !inside.isEmpty else { return nil }
 
         let source: String

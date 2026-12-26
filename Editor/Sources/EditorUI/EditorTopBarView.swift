@@ -57,7 +57,8 @@ public struct EditorTopBarView: View {
                 placeholder: "Find in file",
                 theme: theme,
                 focusTrigger: store.searchFocusTrigger,
-                onSubmit: { store.findNext() }
+                onSubmit: { store.findNext() },
+                onCancel: { store.handleEmptySearchCancel() }
             )
             .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
         } trailing: {
@@ -275,7 +276,9 @@ public struct EditorFindBarView: View {
                     leadingSystemImage: "arrow.2.squarepath",
                     theme: theme,
                     focusTrigger: store.replaceFocusTrigger,
-                    onSubmit: { store.replaceCurrentMatch() }
+                    focusOnAppear: !store.searchQuery.isEmpty,
+                    onSubmit: { store.replaceCurrentMatch() },
+                    onCancel: { store.handleEmptySearchCancel() }
                 )
                 .frame(minWidth: 130, idealWidth: 170, maxWidth: 215)
 

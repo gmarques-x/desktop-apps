@@ -18,6 +18,13 @@ public struct MarkdownPreviewStyleResolver: Sendable {
     public var inlineCodeBgSRGB: SRGBColor { theme.bg2SRGB }
     public var inlineCodeFgSRGB: SRGBColor { theme.fgOnBg2SRGB }
     public var linkFgSRGB: SRGBColor { theme.statusForegroundSRGB(for: .blue) }
+    public var linkOnInlineCodeFgSRGB: SRGBColor {
+        DotfilesContrast.ensureMinContrast(
+            linkFgSRGB,
+            against: [inlineCodeBgSRGB],
+            blendingToward: extremeInkSRGB
+        )
+    }
     public var tableHeaderBgSRGB: SRGBColor { theme.bg1SRGB }
     public var tableHeaderFgSRGB: SRGBColor { theme.fgOnBg1SRGB }
     public var blockquoteBgSRGB: SRGBColor {
@@ -36,6 +43,7 @@ public struct MarkdownPreviewStyleResolver: Sendable {
     public var inlineCodeBgColor: Color { inlineCodeBgSRGB.swiftUIColor }
     public var inlineCodeFgColor: Color { inlineCodeFgSRGB.swiftUIColor }
     public var linkFgColor: Color { linkFgSRGB.swiftUIColor }
+    public var linkOnInlineCodeFgColor: Color { linkOnInlineCodeFgSRGB.swiftUIColor }
     public var tableHeaderBgColor: Color { tableHeaderBgSRGB.swiftUIColor }
     public var tableHeaderFgColor: Color { tableHeaderFgSRGB.swiftUIColor }
     public var blockquoteBgColor: Color { blockquoteBgSRGB.swiftUIColor }
@@ -708,7 +716,9 @@ public struct EditorMarkdownPreviewPaneView: View {
             }
             if run.link != nil {
                 attributed[range].underlineStyle = .single
-                attributed[range].foregroundColor = style.linkFgColor
+                attributed[range].foregroundColor = intent.contains(.code)
+                    ? style.linkOnInlineCodeFgColor
+                    : style.linkFgColor
             }
         }
         return attributed

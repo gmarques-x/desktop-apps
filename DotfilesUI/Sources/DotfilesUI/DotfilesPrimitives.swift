@@ -1114,6 +1114,18 @@ public extension DotfilesSidebarRow where Trailing == EmptyView {
 public final class DotfilesSearchNSTextField: NSTextField {
     public var onCancel: (() -> Void)?
     public var onFocusChange: ((Bool) -> Void)?
+    public var shouldFocusOnWindowAttach: Bool = false
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard shouldFocusOnWindowAttach, let window else { return }
+        shouldFocusOnWindowAttach = false
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window else { return }
+            window.makeFirstResponder(self)
+            self.currentEditor()?.selectAll(nil)
+        }
+    }
 
     public override func cancelOperation(_ sender: Any?) {
         onCancel?()
@@ -1133,23 +1145,29 @@ public struct DotfilesSearchField: NSViewRepresentable {
     private let placeholder: String
     private let theme: DotfilesThemePalette
     private let focusTrigger: Int
+    private let focusOnAppear: Bool
     private let onFocusChange: ((Bool) -> Void)?
     private let onSubmit: (() -> Void)?
+    private let onCancel: (() -> Void)?
 
     public init(
         text: Binding<String>,
         placeholder: String = "Search",
         theme: DotfilesThemePalette,
         focusTrigger: Int = 0,
+        focusOnAppear: Bool = false,
         onFocusChange: ((Bool) -> Void)? = nil,
-        onSubmit: (() -> Void)? = nil
+        onSubmit: (() -> Void)? = nil,
+        onCancel: (() -> Void)? = nil
     ) {
         self._text = text
         self.placeholder = placeholder
         self.theme = theme
         self.focusTrigger = focusTrigger
+        self.focusOnAppear = focusOnAppear
         self.onFocusChange = onFocusChange
         self.onSubmit = onSubmit
+        self.onCancel = onCancel
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -1168,6 +1186,7 @@ public struct DotfilesSearchField: NSViewRepresentable {
         field.cell?.wraps = false
         field.placeholderAttributedString = placeholderString()
         field.stringValue = text
+        field.shouldFocusOnWindowAttach = focusOnAppear
         field.delegate = context.coordinator
         field.onFocusChange = { focused in
             context.coordinator.parent.onFocusChange?(focused)
@@ -1178,6 +1197,7 @@ public struct DotfilesSearchField: NSViewRepresentable {
                 coord.parent.text = ""
                 field.stringValue = ""
             } else {
+                coord.parent.onCancel?()
                 field.window?.makeFirstResponder(nil)
             }
         }
@@ -1240,6 +1260,7 @@ public struct DotfilesSearchField: NSViewRepresentable {
                     parent.text = ""
                     control.stringValue = ""
                 } else {
+                    parent.onCancel?()
                     control.window?.makeFirstResponder(nil)
                 }
                 return true
@@ -1261,7 +1282,9 @@ public struct DotfilesSearchContainer: View {
     private let leadingSystemImage: String?
     private let theme: DotfilesThemePalette
     private let focusTrigger: Int
+    private let focusOnAppear: Bool
     private let onSubmit: (() -> Void)?
+    private let onCancel: (() -> Void)?
 
     @StateObject private var focusModel = DotfilesHoverModel()
 
@@ -1271,14 +1294,18 @@ public struct DotfilesSearchContainer: View {
         leadingSystemImage: String? = "magnifyingglass",
         theme: DotfilesThemePalette,
         focusTrigger: Int = 0,
-        onSubmit: (() -> Void)? = nil
+        focusOnAppear: Bool = false,
+        onSubmit: (() -> Void)? = nil,
+        onCancel: (() -> Void)? = nil
     ) {
         self._text = text
         self.placeholder = placeholder
         self.leadingSystemImage = leadingSystemImage
         self.theme = theme
         self.focusTrigger = focusTrigger
+        self.focusOnAppear = focusOnAppear
         self.onSubmit = onSubmit
+        self.onCancel = onCancel
     }
 
     public var body: some View {
@@ -1295,10 +1322,12 @@ public struct DotfilesSearchContainer: View {
                 placeholder: placeholder,
                 theme: theme,
                 focusTrigger: focusTrigger,
+                focusOnAppear: focusOnAppear,
                 onFocusChange: { focused in
                     focusModel.isFocused = focused
                 },
-                onSubmit: onSubmit
+                onSubmit: onSubmit,
+                onCancel: onCancel
             )
             .frame(height: 18)
 

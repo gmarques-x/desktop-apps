@@ -1125,6 +1125,63 @@ struct MarkdownParserTests {
 
         #expect(MarkdownDocumentParser.wordCount(in: "# Hello World\n\n---\n\nThis has five total words.") == 7)
     }
+
+    @Test("Does not misparse multi-image lines or trailing parenthesized text as a single image block")
+    func doesNotMisparseMultipleImagesOrTrailingParenthesizedText() {
+        let badges = "![Build](./build.svg) ![Docs](./docs.svg)"
+        #expect(MarkdownDocumentParser.parse(badges) == [.paragraph(text: badges)])
+
+        let trailingParen = "![Diagram](./arch.png) (updated)"
+        #expect(MarkdownDocumentParser.parse(trailingParen) == [.paragraph(text: trailingParen)])
+
+        let balancedPath = "![Chart](./a(1).png)"
+        #expect(MarkdownDocumentParser.parse(balancedPath) == [.image(alt: "Chart", source: "./a(1).png")])
+
+        let quotedTitleWithParen = "![Diagram](./arch.png \"Title (v2)\")"
+        #expect(MarkdownDocumentParser.parse(quotedTitleWithParen) == [.image(alt: "Diagram", source: "./arch.png")])
+    }
+
+    @Test("Does not swallow prose or headings between thematic breaks as YAML frontmatter")
+    func doesNotSwallowProseBetweenThematicBreaksAsFrontmatter() {
+        let proseBetweenRules = """
+        ---
+
+        Note: this is prose, not YAML.
+
+        ---
+        """
+        #expect(MarkdownDocumentParser.parse(proseBetweenRules) == [
+            .thematicBreak,
+            .paragraph(text: "Note: this is prose, not YAML."),
+            .thematicBreak
+        ])
+
+        let headingBetweenRules = """
+        ---
+        # Heading: Title
+        ---
+        """
+        #expect(MarkdownDocumentParser.parse(headingBetweenRules) == [
+            .thematicBreak,
+            .heading(level: 1, text: "Heading: Title"),
+            .thematicBreak
+        ])
+
+        let realFrontmatter = """
+        ---
+        title: Real Frontmatter
+        tags:
+          - swift
+          - macos
+        ---
+
+        Body
+        """
+        #expect(MarkdownDocumentParser.parse(realFrontmatter) == [
+            .codeBlock(language: "yaml", code: "title: Real Frontmatter\ntags:\n  - swift\n  - macos"),
+            .paragraph(text: "Body")
+        ])
+    }
 }
 
 @Suite("EditorMarkdownPreview")
@@ -1325,6 +1382,26 @@ struct EditorMarkdownPreviewTests {
         store.openFileInNewPane(at: otherURL)
         #expect(store.isMarkdownPreviewOpen == false)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(otherURL))
+
+        // Cmd+T (newFileInActivePane) in Pane mode while preview is open closes preview so new pane is visible
+        store.openFileInNewPane(at: mdURL)
+        let panesBeforeNewFile = store.panes.count
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.newFileInActivePane()
+        #expect(store.isMarkdownPreviewOpen == false)
+        #expect(store.panes.count == panesBeforeNewFile + 1)
+        #expect(store.activePane.activeTab.fileURL == nil)
+
+        // Cmd+T in Tab mode keeps preview open while adding Untitled tab on the left
+        store.toggleOpenFilesInPanes()
+        let mdTab = try #require(store.activePane.tabs.first { $0.fileURL == EditorFileNode.standardize(mdURL) })
+        store.activePane.selectTab(id: mdTab.id)
+        store.toggleMarkdownPreview()
+        #expect(store.isMarkdownPreviewOpen == true)
+        store.newFileInActivePane()
+        #expect(store.isMarkdownPreviewOpen == true)
+        #expect(store.previewedMarkdownTab?.id == mdTab.id)
     }
 
     @MainActor
@@ -1403,9 +1480,53 @@ struct EditorMarkdownPreviewTests {
             #expect(style.headingFgSRGB.contrastRatio(against: palette.bgSRGB) >= 4.5, "Palette \(palette.id) heading contrast < 4.5")
             #expect(style.inlineCodeFgSRGB.contrastRatio(against: style.inlineCodeBgSRGB) >= 4.5, "Palette \(palette.id) inline code contrast < 4.5")
             #expect(style.linkFgSRGB.contrastRatio(against: palette.bgSRGB) >= 4.5, "Palette \(palette.id) link contrast < 4.5")
+            #expect(style.linkOnInlineCodeFgSRGB.contrastRatio(against: style.inlineCodeBgSRGB) >= 4.5, "Palette \(palette.id) link-on-inline-code contrast < 4.5")
             #expect(style.tableHeaderFgSRGB.contrastRatio(against: style.tableHeaderBgSRGB) >= 4.5, "Palette \(palette.id) table header contrast < 4.5")
             #expect(style.blockquoteFgSRGB.contrastRatio(against: style.blockquoteBgSRGB) >= 4.5, "Palette \(palette.id) blockquote contrast < 4.5")
         }
+    }
+
+    @MainActor
+    @Test("Esc in empty search/replace closes Replace, focusOnAppear focuses freshly mounted Replace field, and sidebar folder accessibility preserves state")
+    func searchCancelReplaceInitialFocusAndSidebarAccessibility() throws {
+        // 1. Esc on empty DotfilesSearchNSTextField triggers onCancel callback to close Replace
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-search-esc-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let store = EditorWorkspaceStore(stateStore: stateStore)
+        store.focusReplace()
+        #expect(store.isReplaceVisible == true)
+        #expect(store.shouldShowFindSubBar == true)
+
+        var didCancel = false
+        let searchField = DotfilesSearchNSTextField()
+        searchField.onCancel = { didCancel = true }
+        searchField.cancelOperation(nil)
+        #expect(didCancel == true)
+
+        store.handleEmptySearchCancel()
+        #expect(store.isReplaceVisible == false)
+        #expect(store.shouldShowFindSubBar == false)
+
+        // 2. focusOnAppear on DotfilesSearchNSTextField schedules focus when attached to a window
+        let mountedField = DotfilesSearchNSTextField()
+        mountedField.shouldFocusOnWindowAttach = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(mountedField)
+        #expect(mountedField.shouldFocusOnWindowAttach == false)
+
+        // 3. Sidebar folder accessibility helper exposes expanded/collapsed state distinctly
+        #expect(EditorSidebarAccessibility.value(isExpandable: true, isExpanded: true) == "Expanded")
+        #expect(EditorSidebarAccessibility.value(isExpandable: true, isExpanded: false) == "Collapsed")
+        #expect(EditorSidebarAccessibility.value(isExpandable: false, isExpanded: false) == "")
     }
 
     @MainActor

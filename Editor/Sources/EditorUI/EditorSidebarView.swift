@@ -71,6 +71,13 @@ public struct EditorSidebarFileIcon: Equatable, Sendable {
     }
 }
 
+public enum EditorSidebarAccessibility {
+    public static func value(isExpandable: Bool, isExpanded: Bool) -> String {
+        guard isExpandable else { return "" }
+        return isExpanded ? "Expanded" : "Collapsed"
+    }
+}
+
 public struct EditorSidebarView: View {
     @Bindable var store: EditorWorkspaceStore
     let theme: EditorThemePalette
@@ -333,6 +340,17 @@ public struct EditorSidebarView: View {
             .frame(height: 22)
             .contentShape(Rectangle())
             .help(node.url.path)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(node.isExpandable ? "Folder" : "File"): \(node.name)")
+            .accessibilityValue(EditorSidebarAccessibility.value(isExpandable: node.isExpandable, isExpanded: row.isExpanded))
+            .accessibilityAddTraits((isActiveFile || isSelectedFolder || isKeyboardSelected) ? [.isButton, .isSelected] : [.isButton])
+            .accessibilityAction(named: "Open") {
+                if node.isExpandable {
+                    sidebar.handleSingleClick(on: row)
+                } else {
+                    sidebar.handleDoubleClick(on: row)
+                }
+            }
         }
         .padding(.horizontal, 6)
         .frame(height: 22)
@@ -356,16 +374,6 @@ public struct EditorSidebarView: View {
             )
         )
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(node.isExpandable ? "Folder" : "File"): \(node.name)")
-        .accessibilityAddTraits((isActiveFile || isSelectedFolder || isKeyboardSelected) ? [.isButton, .isSelected] : [.isButton])
-        .accessibilityAction(named: "Open") {
-            if node.isExpandable {
-                sidebar.handleSingleClick(on: row)
-            } else {
-                sidebar.handleDoubleClick(on: row)
-            }
-        }
         .onHover { h in
             if h { sidebar.hoveredRowID = row.id } else if sidebar.hoveredRowID == row.id { sidebar.hoveredRowID = nil }
         }

@@ -1188,6 +1188,9 @@ public final class EditorWorkspaceStore {
 
     public func newFileInActivePane() {
         if openFilesInPanes {
+            if isMarkdownPreviewOpen {
+                closeMarkdownPreview()
+            }
             if panes.count == 1,
                activePane.tabs.count == 1,
                activePane.activeTab.fileURL == nil,
@@ -1576,6 +1579,16 @@ public final class EditorWorkspaceStore {
         ) {
             searchQuery = ""
             isFindBarVisible = false
+            isReplaceVisible = false
+        }
+    }
+
+    public func handleEmptySearchCancel() {
+        guard isReplaceVisible else { return }
+        DotfilesMotion.withReducedMotion(
+            DotfilesMotion.systemReduceMotion,
+            animation: DotfilesMotion.springQuick
+        ) {
             isReplaceVisible = false
         }
     }
