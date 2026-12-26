@@ -906,3 +906,66 @@ struct EditorSidebarOpenModeTests {
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
     }
 }
+
+@Suite("EditorHeaderSearch")
+struct EditorHeaderSearchTests {
+    @MainActor
+    @Test("Search query resets active match index, drives sub-bar visibility, and closeFindBar clears query and replace")
+    func searchBarVisibilityAndMatchIndexReset() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-header-search-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let store = EditorWorkspaceStore(stateStore: stateStore)
+
+        #expect(store.shouldShowFindSubBar == false)
+        store.activePane.activeTab.activeSearchMatchIndex = 7
+
+        store.searchQuery = "hello"
+        #expect(store.shouldShowFindSubBar == true)
+        #expect(store.activePane.activeTab.activeSearchMatchIndex == 0)
+
+        store.isReplaceVisible = true
+        store.closeFindBar()
+        #expect(store.searchQuery.isEmpty)
+        #expect(store.isReplaceVisible == false)
+        #expect(store.shouldShowFindSubBar == false)
+    }
+
+    @MainActor
+    @Test("focusSearch and focusReplace drive focus triggers and Replace visibility cleanly")
+    func focusSearchAndReplaceTriggers() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-header-replace-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let store = EditorWorkspaceStore(stateStore: stateStore)
+
+        let startSearchTrigger = store.searchFocusTrigger
+        store.focusSearch()
+        #expect(store.searchFocusTrigger == startSearchTrigger + 1)
+        #expect(store.isReplaceVisible == false)
+
+        let afterFocusSearch = store.searchFocusTrigger
+        store.focusReplace()
+        #expect(store.isReplaceVisible == true)
+        #expect(store.shouldShowFindSubBar == true)
+        #expect(store.searchFocusTrigger == afterFocusSearch + 1)
+
+        let startReplaceTrigger = store.replaceFocusTrigger
+        store.searchQuery = "foo"
+        store.focusReplace()
+        #expect(store.replaceFocusTrigger == startReplaceTrigger + 1)
+
+        store.toggleReplace()
+        #expect(store.isReplaceVisible == false)
+        #expect(store.shouldShowFindSubBar == true)
+
+        store.searchQuery = ""
+        #expect(store.shouldShowFindSubBar == false)
+    }
+}

@@ -61,7 +61,7 @@ public struct EditorPaneContainerView: View {
                     fontSize: store.fontSize,
                     wordWrap: store.wordWrap,
                     isReadOnly: activeTab.isReadOnly || activeTab.isLoading,
-                    searchQuery: (isActive && store.isFindBarVisible) ? store.searchQuery : "",
+                    searchQuery: isActive ? store.searchQuery : "",
                     activeSearchMatchIndex: activeTab.activeSearchMatchIndex,
                     focusTrigger: activeTab.editorFocusTrigger,
                     onCursorChange: { line, col in

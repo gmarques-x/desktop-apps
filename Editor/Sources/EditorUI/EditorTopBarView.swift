@@ -51,22 +51,16 @@ public struct EditorTopBarView: View {
                 .allowsHitTesting(false)
             }
         } center: {
-            EmptyView()
+            DotfilesSearchContainer(
+                text: $store.searchQuery,
+                placeholder: "Find in file",
+                theme: theme,
+                focusTrigger: store.searchFocusTrigger,
+                onSubmit: { store.findNext() }
+            )
+            .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
         } trailing: {
             HStack(spacing: 8) {
-                DotfilesIconButton(
-                    systemName: "magnifyingglass",
-                    tooltip: store.isFindBarVisible ? "Hide Find & Replace (⌘F)" : "Find & Replace (⌘F / ⌥⌘F)",
-                    accessibilityLabel: "Toggle Find and Replace",
-                    isActive: store.isFindBarVisible,
-                    size: .toolbar,
-                    iconSize: 12,
-                    surface: .bgDim,
-                    theme: theme
-                ) {
-                    store.toggleFindBar()
-                }
-
                 // Layout controls (matching Files top bar)
                 HStack(spacing: 2) {
                     DotfilesIconButton(
@@ -187,15 +181,6 @@ public struct EditorFindBarView: View {
         let canReplace = !store.searchQuery.isEmpty && hasMatches && !activeTab.isReadOnly && !activeTab.isLoading
 
         HStack(spacing: 6) {
-            DotfilesSearchContainer(
-                text: $store.searchQuery,
-                placeholder: "Find in file",
-                theme: theme,
-                focusTrigger: store.searchFocusTrigger,
-                onSubmit: { store.findNext() }
-            )
-            .frame(minWidth: 150, idealWidth: 210, maxWidth: 250)
-
             if !store.searchQuery.isEmpty {
                 if hasMatches {
                     let displayIdx = ((activeTab.activeSearchMatchIndex % activeTab.searchMatchCount) + activeTab.searchMatchCount) % activeTab.searchMatchCount
@@ -209,6 +194,11 @@ public struct EditorFindBarView: View {
                         .foregroundStyle(theme.statusForegroundColor(for: .orange))
                         .lineLimit(1)
                 }
+            } else {
+                Text("Find & Replace")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(theme.fgMutedColor)
+                    .lineLimit(1)
             }
 
             HStack(spacing: 2) {

@@ -558,12 +558,22 @@ public final class EditorWorkspaceStore {
     public var wordWrap: Bool
     public var openFilesInPanes: Bool
     public var isFindBarVisible: Bool = false
-    public var searchQuery: String = ""
+    public var searchQuery: String = "" {
+        didSet {
+            if searchQuery != oldValue, !panes.isEmpty {
+                activePane.activeTab.activeSearchMatchIndex = 0
+            }
+        }
+    }
     public var searchFocusTrigger: Int = 0
     public var isReplaceVisible: Bool = false
     public var replaceQuery: String = ""
     public var replaceFocusTrigger: Int = 0
     public var pendingCloseAction: EditorPendingCloseAction?
+
+    public var shouldShowFindSubBar: Bool {
+        !searchQuery.isEmpty || isReplaceVisible
+    }
 
     public var workspaceSize: CGSize = CGSize(width: 900, height: 600)
     public var hoveredTopBarButton: String?
@@ -1361,29 +1371,14 @@ public final class EditorWorkspaceStore {
     }
 
     public func focusSearch() {
-        if !isFindBarVisible {
-            DotfilesMotion.withReducedMotion(
-                DotfilesMotion.systemReduceMotion,
-                animation: DotfilesMotion.springQuick
-            ) {
-                isFindBarVisible = true
-            }
-        }
         searchFocusTrigger &+= 1
     }
 
     public func toggleFindBar() {
-        DotfilesMotion.withReducedMotion(
-            DotfilesMotion.systemReduceMotion,
-            animation: DotfilesMotion.springQuick
-        ) {
-            isFindBarVisible.toggle()
-            if !isFindBarVisible {
-                isReplaceVisible = false
-            }
-        }
-        if isFindBarVisible {
-            searchFocusTrigger &+= 1
+        if shouldShowFindSubBar {
+            closeFindBar()
+        } else {
+            focusSearch()
         }
     }
 
@@ -1392,6 +1387,7 @@ public final class EditorWorkspaceStore {
             DotfilesMotion.systemReduceMotion,
             animation: DotfilesMotion.springQuick
         ) {
+            searchQuery = ""
             isFindBarVisible = false
             isReplaceVisible = false
         }
@@ -1414,12 +1410,7 @@ public final class EditorWorkspaceStore {
             DotfilesMotion.systemReduceMotion,
             animation: DotfilesMotion.springQuick
         ) {
-            if !isFindBarVisible {
-                isFindBarVisible = true
-                isReplaceVisible = true
-            } else {
-                isReplaceVisible.toggle()
-            }
+            isReplaceVisible.toggle()
         }
         if isReplaceVisible {
             if searchQuery.isEmpty {
@@ -1435,7 +1426,6 @@ public final class EditorWorkspaceStore {
             DotfilesMotion.systemReduceMotion,
             animation: DotfilesMotion.springQuick
         ) {
-            isFindBarVisible = true
             isReplaceVisible = true
         }
         if searchQuery.isEmpty {

@@ -16,7 +16,7 @@ public struct EditorRootView: View {
         VStack(spacing: 0) {
             EditorTopBarView(store: store, theme: theme)
 
-            if store.isFindBarVisible {
+            if store.shouldShowFindSubBar {
                 EditorFindBarView(store: store, theme: theme)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
