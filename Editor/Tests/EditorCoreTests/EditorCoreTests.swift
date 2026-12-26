@@ -969,3 +969,160 @@ struct EditorHeaderSearchTests {
         #expect(store.shouldShowFindSubBar == false)
     }
 }
+
+@Suite("MarkdownParser")
+struct MarkdownParserTests {
+    @Test("Parses ATX and Setext headings, paragraphs, and thematic breaks")
+    func headingsParagraphsAndThematicBreaks() {
+        let md = """
+        # Heading One ###
+        ###### Heading Six
+
+        Setext H1
+        =========
+
+        Setext H2
+        ---------
+
+        First line
+        second line
+
+        ---
+
+        ***
+
+        ___
+        """
+        let blocks = MarkdownDocumentParser.parse(md)
+        #expect(blocks == [
+            .heading(level: 1, text: "Heading One"),
+            .heading(level: 6, text: "Heading Six"),
+            .heading(level: 1, text: "Setext H1"),
+            .heading(level: 2, text: "Setext H2"),
+            .paragraph(text: "First line\nsecond line"),
+            .thematicBreak,
+            .thematicBreak,
+            .thematicBreak
+        ])
+    }
+
+    @Test("Parses fenced, indented, YAML frontmatter code blocks and maps fence language tags")
+    func fencedAndIndentedCodeBlocksAndFenceLanguages() {
+        let md = """
+        ---
+        title: Guide
+        draft: false
+        ---
+
+        ```swift
+        let answer = 42
+        ```
+
+        ~~~python
+        print("hi")
+        ~~~
+
+            let indented = true
+            print(indented)
+        """
+        let blocks = MarkdownDocumentParser.parse(md)
+        #expect(blocks == [
+            .codeBlock(language: "yaml", code: "title: Guide\ndraft: false"),
+            .codeBlock(language: "swift", code: "let answer = 42"),
+            .codeBlock(language: "python", code: "print(\"hi\")"),
+            .codeBlock(language: nil, code: "let indented = true\nprint(indented)")
+        ])
+
+        #expect(MarkdownDocumentParser.language(forFenceTag: "swift") == .swift)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "py") == .python)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "ts") == .typescript)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "tsx") == .typescript)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "js") == .javascript)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "sh") == .shell)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "bash") == .shell)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "zsh") == .shell)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "json") == .json)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "yaml") == .yaml)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "yml") == .yaml)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "rs") == .rust)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "go") == .go)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "md") == .markdown)
+        #expect(MarkdownDocumentParser.language(forFenceTag: nil) == .plainText)
+        #expect(MarkdownDocumentParser.language(forFenceTag: "unknownlang") == .plainText)
+    }
+
+    @Test("Parses GFM tables with alignments/escaped pipes/ragged rows, nested blockquotes, lists, and images")
+    func gfmTablesBlockquotesListsAndImages() {
+        let md = """
+        | Name | Status | Count |
+        | :--- | :---: | ---: |
+        | a \\| b | Ready | 3 |
+        | Ragged |
+
+        > Outer quote
+        > > Inner quote
+
+        - First bullet
+          - Nested bullet
+        - [ ] Todo item
+        - [x] Done item
+        - [X] Also done
+
+        1. Step one
+        2. Step two
+
+        ![Diagram](./arch.png "Architecture")
+        """
+        let blocks = MarkdownDocumentParser.parse(md)
+        #expect(blocks == [
+            .table(
+                headers: ["Name", "Status", "Count"],
+                alignments: [.leading, .center, .trailing],
+                rows: [
+                    ["a | b", "Ready", "3"],
+                    ["Ragged", "", ""]
+                ]
+            ),
+            .blockquote(blocks: [
+                .paragraph(text: "Outer quote"),
+                .blockquote(blocks: [.paragraph(text: "Inner quote")])
+            ]),
+            .list(items: [
+                MarkdownListItem(
+                    marker: .bullet,
+                    text: "First bullet",
+                    children: [.list(items: [MarkdownListItem(marker: .bullet, text: "Nested bullet")])]
+                ),
+                MarkdownListItem(marker: .task(checked: false), text: "Todo item"),
+                MarkdownListItem(marker: .task(checked: true), text: "Done item"),
+                MarkdownListItem(marker: .task(checked: true), text: "Also done")
+            ]),
+            .list(items: [
+                MarkdownListItem(marker: .ordered(1), text: "Step one"),
+                MarkdownListItem(marker: .ordered(2), text: "Step two")
+            ]),
+            .image(alt: "Diagram", source: "./arch.png")
+        ])
+    }
+
+    @Test("Handles unclosed fenced code blocks, CRLF input, empty input, and wordCount accurately")
+    func unclosedFenceCRLFAndEmptyInput() {
+        #expect(MarkdownDocumentParser.parse("").isEmpty)
+        #expect(MarkdownDocumentParser.parse("   \n\t\n").isEmpty)
+        #expect(MarkdownDocumentParser.wordCount(in: "   \n") == 0)
+
+        let unclosed = "Intro\n\n```swift\nlet x = 1\nlet y = 2"
+        #expect(MarkdownDocumentParser.parse(unclosed) == [
+            .paragraph(text: "Intro"),
+            .codeBlock(language: "swift", code: "let x = 1\nlet y = 2")
+        ])
+
+        let crlf = "## Title\r\n\r\nHello\r\nworld"
+        #expect(MarkdownDocumentParser.parse(crlf) == [
+            .heading(level: 2, text: "Title"),
+            .paragraph(text: "Hello\nworld")
+        ])
+
+        #expect(MarkdownDocumentParser.wordCount(in: "# Hello World\n\n---\n\nThis has five total words.") == 7)
+    }
+}
