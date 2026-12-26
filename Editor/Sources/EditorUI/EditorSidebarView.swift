@@ -187,6 +187,20 @@ public struct EditorSidebarView: View {
                             proxy.scrollTo(target, anchor: .center)
                         }
                     }
+                    .background(
+                        EditorSidebarMouseBridge(
+                            isEnabled: sidebar.loadErrorMessage == nil && !sidebar.visibleRows.isEmpty,
+                            rowRegistry: sidebar.rowRegistry,
+                            onRowSingleClick: { rowID in
+                                guard let row = sidebar.visibleRows.first(where: { $0.id == rowID }) else { return }
+                                sidebar.handleSingleClick(on: row)
+                            },
+                            onRowDoubleClick: { rowID in
+                                guard let row = sidebar.visibleRows.first(where: { $0.id == rowID }) else { return }
+                                sidebar.handleDoubleClick(on: row)
+                            }
+                        )
+                    )
                 }
             }
         }
@@ -269,62 +283,55 @@ public struct EditorSidebarView: View {
                 Color.clear.frame(width: 16, height: 22)
             }
 
-            Button {
-                activateRow(row)
-            } label: {
-                let fileIcon = node.isExpandable ? nil : EditorSidebarFileIcon.resolve(filename: node.name)
-                let symbolName = node.isExpandable
-                    ? (row.isExpanded ? "folder.fill" : "folder")
-                    : (fileIcon?.symbolName ?? "doc.text")
-                let iconColor: Color = {
-                    if isActiveFile { return theme.accentForegroundColor }
-                    if isSelectedFolder || isKeyboardSelected { return theme.fgOnBg2Color }
-                    if node.isSymlink {
-                        return theme.statusForegroundColor(for: node.isBrokenSymlink ? .red : .aqua)
-                    }
-                    if node.isExpandable { return theme.statusForegroundColor(for: .blue) }
-                    return fileIcon?.color(in: theme) ?? theme.fgMutedColor
-                }()
+            let fileIcon = node.isExpandable ? nil : EditorSidebarFileIcon.resolve(filename: node.name)
+            let symbolName = node.isExpandable
+                ? (row.isExpanded ? "folder.fill" : "folder")
+                : (fileIcon?.symbolName ?? "doc.text")
+            let iconColor: Color = {
+                if isActiveFile { return theme.accentForegroundColor }
+                if isSelectedFolder || isKeyboardSelected { return theme.fgOnBg2Color }
+                if node.isSymlink {
+                    return theme.statusForegroundColor(for: node.isBrokenSymlink ? .red : .aqua)
+                }
+                if node.isExpandable { return theme.statusForegroundColor(for: .blue) }
+                return fileIcon?.color(in: theme) ?? theme.fgMutedColor
+            }()
 
-                HStack(spacing: 0) {
-                    Image(systemName: symbolName)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(iconColor)
-                        .frame(width: 16)
-                        .padding(.trailing, 4)
+            HStack(spacing: 0) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 16)
+                    .padding(.trailing, 4)
 
-                    Text(node.name)
-                        .font(.system(size: 12, weight: isActiveFile || isSelectedFolder ? .semibold : .regular))
+                Text(node.name)
+                    .font(.system(size: 12, weight: isActiveFile || isSelectedFolder ? .semibold : .regular))
+                    .foregroundStyle(
+                        isActiveFile
+                            ? theme.sidebarSelectionFgColor
+                            : ((isSelectedFolder || isKeyboardSelected)
+                                ? theme.fgOnBg2Color
+                                : (node.isHidden ? theme.fgMutedColor : theme.fgOnBgDimColor))
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                if node.isSymlink, let target = node.displaySymlinkTarget() {
+                    Text(" → \(target)")
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(
-                            isActiveFile
-                                ? theme.sidebarSelectionFgColor
-                                : ((isSelectedFolder || isKeyboardSelected)
-                                    ? theme.fgOnBg2Color
-                                    : (node.isHidden ? theme.fgMutedColor : theme.fgOnBgDimColor))
+                            (isSelectedFolder || isKeyboardSelected) && !isActiveFile
+                                ? theme.fgOnBg2Color
+                                : theme.statusForegroundColor(for: node.isBrokenSymlink ? .red : .aqua)
                         )
                         .lineLimit(1)
                         .truncationMode(.middle)
-
-                    if node.isSymlink, let target = node.displaySymlinkTarget() {
-                        Text(" → \(target)")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(
-                                (isSelectedFolder || isKeyboardSelected) && !isActiveFile
-                                    ? theme.fgOnBg2Color
-                                    : theme.statusForegroundColor(for: node.isBrokenSymlink ? .red : .aqua)
-                            )
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-
-                    Spacer(minLength: 2)
                 }
-                .frame(height: 22)
-                .contentShape(Rectangle())
+
+                Spacer(minLength: 2)
             }
-            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4))
-            .accessibilityLabel("\(node.isExpandable ? "Folder" : "File"): \(node.name)")
-            .accessibilityAddTraits((isActiveFile || isSelectedFolder || isKeyboardSelected) ? .isSelected : [])
+            .frame(height: 22)
+            .contentShape(Rectangle())
             .help(node.url.path)
         }
         .padding(.horizontal, 6)
@@ -340,19 +347,36 @@ public struct EditorSidebarView: View {
                 )
                 .padding(.horizontal, 4)
         )
+        .background(
+            EditorSidebarRowFrameAnchor(
+                rowID: row.id,
+                depth: row.depth,
+                isExpandable: node.isExpandable,
+                registry: sidebar.rowRegistry
+            )
+        )
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(node.isExpandable ? "Folder" : "File"): \(node.name)")
+        .accessibilityAddTraits((isActiveFile || isSelectedFolder || isKeyboardSelected) ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(named: "Open") {
+            if node.isExpandable {
+                sidebar.handleSingleClick(on: row)
+            } else {
+                sidebar.handleDoubleClick(on: row)
+            }
+        }
         .onHover { h in
             if h { sidebar.hoveredRowID = row.id } else if sidebar.hoveredRowID == row.id { sidebar.hoveredRowID = nil }
         }
         .contextMenu {
             Button("Open") {
-                activateRow(row)
+                openRowInPlace(row)
             }
             if !node.isExpandable {
                 Button("Open in Split Pane") {
-                    sidebar.selectedFilePath = node.id
-                    sidebar.selectedRowID = row.id
-                    sidebar.selectedFolderPath = EditorFileNode.standardize(node.url.deletingLastPathComponent()).path
-                    store.openFileInNewPane(at: node.url, focusNewPane: true)
+                    sidebar.selectRow(row)
+                    store.openFileInNewPane(at: node.url, focusNewPane: true, allowDuplicateActivePane: true)
                 }
             }
             Divider()
@@ -367,20 +391,15 @@ public struct EditorSidebarView: View {
         }
     }
 
-    private func activateRow(_ row: EditorVisibleTreeRow) {
+    private func openRowInPlace(_ row: EditorVisibleTreeRow) {
         let node = row.node
-        sidebar.selectedRowID = row.id
+        sidebar.selectRow(row)
         if node.isExpandable {
-            sidebar.selectedFolderPath = node.id
             sidebar.toggleExpand(path: node.id)
+        } else if store.openFilesInPanes {
+            store.openFileInActivePane(at: node.url)
         } else {
-            sidebar.selectedFilePath = node.id
-            sidebar.selectedFolderPath = EditorFileNode.standardize(node.url.deletingLastPathComponent()).path
-            if store.openFilesInPanes {
-                store.openFileInActivePane(at: node.url)
-            } else {
-                store.openFile(at: node.url)
-            }
+            store.openFile(at: node.url)
         }
     }
 }

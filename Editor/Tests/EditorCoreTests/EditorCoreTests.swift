@@ -817,3 +817,92 @@ struct EditorDesignSystemAlignmentTests {
         #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSTextView()) == true)
     }
 }
+
+@Suite("EditorSidebarOpenMode")
+struct EditorSidebarOpenModeTests {
+    @MainActor
+    @Test("Pane mode single-click selects in sidebar and double-click or Return opens in a new pane without duplicates")
+    func paneModeSingleClickSelectsAndDoubleClickOpensNewPane() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-sidebar-pane-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let aURL = tmp.appendingPathComponent("a.swift")
+        let bURL = tmp.appendingPathComponent("b.swift")
+        let cURL = tmp.appendingPathComponent("c.swift")
+        try "let a = 1\n".write(to: aURL, atomically: true, encoding: .utf8)
+        try "let b = 2\n".write(to: bURL, atomically: true, encoding: .utf8)
+        try "let c = 3\n".write(to: cURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: true))
+
+        let store = EditorWorkspaceStore(initialFileURLs: [aURL], stateStore: stateStore)
+        let rowA = EditorVisibleTreeRow(node: EditorFileNode(url: aURL, name: "a.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+        let rowB = EditorVisibleTreeRow(node: EditorFileNode(url: bURL, name: "b.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+        let rowC = EditorVisibleTreeRow(node: EditorFileNode(url: cURL, name: "c.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+        store.sidebar.visibleRows = [rowA, rowB, rowC]
+
+        // Single-click selects row without clobbering active pane
+        store.sidebar.handleSingleClick(on: rowB)
+        #expect(store.panes.count == 1)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.sidebar.selectedRowID == rowB.id)
+        #expect(store.sidebar.selectedFilePath == rowB.id)
+
+        // Double-click opens in a new pane alongside a.swift
+        store.sidebar.handleDoubleClick(on: rowB)
+        #expect(store.panes.count == 2)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(aURL) })
+
+        // Double-clicking an already-open file while another pane is zoomed focuses it and unzooms
+        store.toggleZoomActivePane()
+        #expect(store.isZoomed == true)
+        store.sidebar.handleDoubleClick(on: rowA)
+        #expect(store.panes.count == 2)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.isZoomed == false)
+
+        // Double-clicking the already-active pane's file does not create an accidental duplicate
+        store.sidebar.handleDoubleClick(on: rowA)
+        #expect(store.panes.count == 2)
+
+        // Keyboard Return on selected file opens in a new pane in Pane mode
+        store.sidebar.selectedRowID = rowC.id
+        store.sidebar.activateSelectedRow()
+        #expect(store.panes.count == 3)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(cURL))
+    }
+
+    @MainActor
+    @Test("Tab mode single-click opens tab and double-click focuses without duplicating")
+    func tabModeSingleClickOpensTabAndDoubleClickDoesNotDuplicate() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-sidebar-tab-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let aURL = tmp.appendingPathComponent("a.swift")
+        let bURL = tmp.appendingPathComponent("b.swift")
+        try "let a = 1\n".write(to: aURL, atomically: true, encoding: .utf8)
+        try "let b = 2\n".write(to: bURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+
+        let store = EditorWorkspaceStore(initialFileURLs: [aURL], stateStore: stateStore)
+        let rowB = EditorVisibleTreeRow(node: EditorFileNode(url: bURL, name: "b.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+
+        store.sidebar.handleSingleClick(on: rowB)
+        #expect(store.panes.count == 1)
+        #expect(store.activePane.tabs.count == 2)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+
+        store.sidebar.handleDoubleClick(on: rowB)
+        #expect(store.panes.count == 1)
+        #expect(store.activePane.tabs.count == 2)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
+    }
+}

@@ -264,6 +264,7 @@ public final class EditorSidebarModel {
 
     @ObservationIgnored private var loadGeneration: Int = 0
     @ObservationIgnored private weak var store: EditorWorkspaceStore?
+    @ObservationIgnored public let rowRegistry = EditorSidebarRowRegistry()
 
     public init(
         rootURL: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -477,6 +478,36 @@ public final class EditorSidebarModel {
         }
     }
 
+    public func selectRow(_ row: EditorVisibleTreeRow) {
+        let node = row.node
+        selectedRowID = row.id
+        if node.isExpandable {
+            selectedFolderPath = node.id
+        } else {
+            selectedFilePath = node.id
+            selectedFolderPath = EditorFileNode.standardize(node.url.deletingLastPathComponent()).path
+        }
+    }
+
+    public func handleSingleClick(on row: EditorVisibleTreeRow) {
+        selectRow(row)
+        if row.node.isExpandable {
+            toggleExpand(path: row.node.id)
+        } else if store?.openFilesInPanes == false {
+            store?.openFile(at: row.node.url)
+        }
+    }
+
+    public func handleDoubleClick(on row: EditorVisibleTreeRow) {
+        selectRow(row)
+        guard !row.node.isExpandable else { return }
+        if store?.openFilesInPanes == true {
+            store?.openFileInNewPane(at: row.node.url, focusNewPane: true)
+        } else {
+            store?.openFile(at: row.node.url)
+        }
+    }
+
     public func activateSelectedRow() {
         let currentID = selectedRowID ?? selectedFilePath ?? selectedFolderPath
         guard let currentID, let row = visibleRows.first(where: { $0.id == currentID }) else { return }
@@ -484,10 +515,9 @@ public final class EditorSidebarModel {
             selectedFolderPath = row.id
             toggleExpand(path: row.id)
         } else {
-            selectedFilePath = row.id
-            selectedFolderPath = EditorFileNode.standardize(row.node.url.deletingLastPathComponent()).path
+            selectRow(row)
             if store?.openFilesInPanes == true {
-                store?.openFileInActivePane(at: row.node.url)
+                store?.openFileInNewPane(at: row.node.url, focusNewPane: true)
             } else {
                 store?.openFile(at: row.node.url)
             }
@@ -1175,11 +1205,28 @@ public final class EditorWorkspaceStore {
         sidebar.revealFile(at: std)
     }
 
-    public func openFileInNewPane(at url: URL, focusNewPane: Bool = true) {
+    public func openFileInNewPane(
+        at url: URL,
+        focusNewPane: Bool = true,
+        allowDuplicateActivePane: Bool = false
+    ) {
         let std = EditorFileNode.standardize(url)
-        if let existingPane = panes.first(where: { $0.id != activePaneID && $0.activeTab.fileURL == std }) {
+        let existingPane: EditorPaneModel? = allowDuplicateActivePane
+            ? panes.first(where: { $0.id != activePaneID && $0.activeTab.fileURL == std })
+            : panes.first(where: { $0.activeTab.fileURL == std })
+        if let existingPane {
             if focusNewPane {
-                activePaneID = existingPane.id
+                if zoomedPaneID != nil && zoomedPaneID != existingPane.id {
+                    DotfilesMotion.withReducedMotion(
+                        DotfilesMotion.systemReduceMotion,
+                        animation: DotfilesMotion.springStandard
+                    ) {
+                        zoomedPaneID = nil
+                        activePaneID = existingPane.id
+                    }
+                } else {
+                    activePaneID = existingPane.id
+                }
                 existingPane.activeTab.editorFocusTrigger &+= 1
                 sidebar.revealFile(at: std)
             }
