@@ -1,0 +1,819 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import Testing
+@testable import EditorCore
+@testable import EditorUI
+
+@Suite("EditorSplitTree")
+struct EditorSplitTreeTests {
+    @Test("Split, swap, zoom, and remove panes")
+    func splitSwapZoomRemove() {
+        let a = UUID()
+        let b = UUID()
+        let c = UUID()
+        let split1 = UUID()
+        let split2 = UUID()
+
+        var tree = EditorSplitNode.leaf(paneID: a)
+        tree = tree.splitting(paneID: a, axis: .horizontal, newPaneID: b, splitID: split1, ratio: 0.5)
+        #expect(tree.allPaneIDs == [a, b])
+
+        tree = tree.splitting(paneID: b, axis: .vertical, newPaneID: c, splitID: split2, ratio: 0.5)
+        #expect(tree.allPaneIDs == [a, b, c])
+
+        let bounds = CGRect(x: 0, y: 0, width: 1006, height: 606)
+        let normal = EditorLayoutGeometry.compute(node: tree, in: bounds, gap: 6)
+        #expect(normal.dividers.count == 2)
+        #expect(normal.paneRects[a]?.width == 500)
+        #expect(normal.paneRects[b]?.width == 500)
+        #expect(normal.paneRects[b]?.height == 300)
+        #expect(normal.paneRects[c]?.height == 300)
+
+        let swapped = tree.swapping(a, c)
+        #expect(swapped.allPaneIDs == [c, b, a])
+
+        let zoomed = EditorLayoutGeometry.compute(node: tree, in: bounds, gap: 6, zoomedPaneID: b)
+        #expect(zoomed.dividers.isEmpty)
+        #expect(zoomed.paneRects[b] == bounds)
+
+        let removed = tree.removing(paneID: b)
+        #expect(removed?.allPaneIDs == [a, c])
+    }
+
+    @Test("Quad layout creates missing panes up to four")
+    func quadLayout() {
+        let existing = UUID()
+        let result = EditorSplitNode.quadLayout(existingPaneIDs: [existing])
+        #expect(result.createdIDs.count == 3)
+        #expect(result.node.allPaneIDs.count == 4)
+        #expect(result.node.allPaneIDs.first == existing)
+
+        let bounds = CGRect(x: 0, y: 0, width: 806, height: 606)
+        let layout = EditorLayoutGeometry.compute(node: result.node, in: bounds, gap: 6)
+        #expect(layout.dividers.count == 3)
+        #expect(layout.paneRects.count == 4)
+    }
+
+    @Test("Balanced layout arranges 0 through 5 panes evenly")
+    func balancedLayout() {
+        #expect(EditorSplitNode.balancedLayout(paneIDs: []) == nil)
+
+        let p = (0..<5).map { _ in UUID() }
+
+        let one = EditorSplitNode.balancedLayout(paneIDs: Array(p.prefix(1)))
+        #expect(one?.allPaneIDs == Array(p.prefix(1)))
+
+        let two = EditorSplitNode.balancedLayout(paneIDs: Array(p.prefix(2)))
+        #expect(two?.allPaneIDs == Array(p.prefix(2)))
+        if let two {
+            let l = EditorLayoutGeometry.compute(node: two, in: CGRect(x: 0, y: 0, width: 606, height: 400), gap: 6)
+            #expect(l.paneRects[p[0]]?.width == 300)
+            #expect(l.paneRects[p[1]]?.width == 300)
+        }
+
+        let three = EditorSplitNode.balancedLayout(paneIDs: Array(p.prefix(3)))
+        #expect(three?.allPaneIDs == Array(p.prefix(3)))
+        if let three {
+            let l = EditorLayoutGeometry.compute(node: three, in: CGRect(x: 0, y: 0, width: 912, height: 400), gap: 6)
+            #expect(abs((l.paneRects[p[0]]?.width ?? 0) - 300) <= 2)
+            #expect(abs((l.paneRects[p[1]]?.width ?? 0) - 300) <= 2)
+            #expect(abs((l.paneRects[p[2]]?.width ?? 0) - 300) <= 2)
+        }
+
+        let four = EditorSplitNode.balancedLayout(paneIDs: Array(p.prefix(4)))
+        #expect(four?.allPaneIDs == Array(p.prefix(4)))
+        if let four {
+            let l = EditorLayoutGeometry.compute(node: four, in: CGRect(x: 0, y: 0, width: 806, height: 606), gap: 6)
+            #expect(l.dividers.count == 3)
+            #expect(l.paneRects[p[0]]?.minY == 0)
+            #expect(l.paneRects[p[1]]?.minY == 0)
+            #expect(l.paneRects[p[2]]?.minY == 306)
+            #expect(l.paneRects[p[3]]?.minY == 306)
+        }
+
+        let five = EditorSplitNode.balancedLayout(paneIDs: p)
+        #expect(five?.allPaneIDs == p)
+        if let five {
+            let l = EditorLayoutGeometry.compute(node: five, in: CGRect(x: 0, y: 0, width: 912, height: 606), gap: 6)
+            #expect(l.paneRects.count == 5)
+            #expect(l.paneRects[p[0]]?.minY == 0)
+            #expect(l.paneRects[p[1]]?.minY == 0)
+            #expect(l.paneRects[p[2]]?.minY == 0)
+            #expect(l.paneRects[p[3]]?.minY == 306)
+            #expect(l.paneRects[p[4]]?.minY == 306)
+        }
+    }
+
+    @Test("Adjacent pane navigation and ratio clamping")
+    func navigationAndClamping() {
+        #expect(EditorSplitNode.clampRatio(0.01) == EditorSplitNode.minRatio)
+        #expect(EditorSplitNode.clampRatio(0.99) == EditorSplitNode.maxRatio)
+        #expect(EditorSplitNode.clampRatio(.nan) == 0.5)
+
+        let left = UUID()
+        let right = UUID()
+        let rects: [UUID: CGRect] = [
+            left: CGRect(x: 0, y: 0, width: 300, height: 400),
+            right: CGRect(x: 306, y: 0, width: 300, height: 400)
+        ]
+        #expect(EditorSplitNode.adjacentPane(from: left, direction: .right, rects: rects) == right)
+        #expect(EditorSplitNode.adjacentPane(from: right, direction: .left, rects: rects) == left)
+        #expect(EditorSplitNode.adjacentPane(from: left, direction: .up, rects: rects) == nil)
+        #expect(EditorLayoutGeometry.hitTestPane(at: CGPoint(x: 350, y: 50), in: rects) == right)
+    }
+}
+
+@Suite("SyntaxHighlighter")
+struct SyntaxHighlighterTests {
+    @Test("Detects languages by extension, filename, dotfile, and shebang")
+    func languageDetection() {
+        #expect(EditorLanguage.detect(filename: "main.swift") == .swift)
+        #expect(EditorLanguage.detect(filename: "script.py") == .python)
+        #expect(EditorLanguage.detect(filename: "app.tsx") == .typescript)
+        #expect(EditorLanguage.detect(filename: "index.mjs") == .javascript)
+        #expect(EditorLanguage.detect(filename: "run.zsh") == .shell)
+        #expect(EditorLanguage.detect(filename: "lib.rs") == .rust)
+        #expect(EditorLanguage.detect(filename: "server.go") == .go)
+        #expect(EditorLanguage.detect(filename: "main.c") == .c)
+        #expect(EditorLanguage.detect(filename: "engine.cpp") == .cpp)
+        #expect(EditorLanguage.detect(filename: "App.java") == .java)
+        #expect(EditorLanguage.detect(filename: "Main.kt") == .kotlin)
+        #expect(EditorLanguage.detect(filename: "Program.cs") == .csharp)
+        #expect(EditorLanguage.detect(filename: "app.rb") == .ruby)
+        #expect(EditorLanguage.detect(filename: "index.php") == .php)
+        #expect(EditorLanguage.detect(filename: "init.lua") == .lua)
+        #expect(EditorLanguage.detect(filename: "query.sql") == .sql)
+        #expect(EditorLanguage.detect(filename: "page.html") == .html)
+        #expect(EditorLanguage.detect(filename: "styles.css") == .css)
+        #expect(EditorLanguage.detect(filename: "data.json") == .json)
+        #expect(EditorLanguage.detect(filename: "config.yaml") == .yaml)
+        #expect(EditorLanguage.detect(filename: "Cargo.toml") == .toml)
+        #expect(EditorLanguage.detect(filename: "README.md") == .markdown)
+        #expect(EditorLanguage.detect(filename: "Dockerfile") == .dockerfile)
+        #expect(EditorLanguage.detect(filename: "Dockerfile.prod") == .dockerfile)
+        #expect(EditorLanguage.detect(filename: "Makefile") == .makefile)
+        #expect(EditorLanguage.detect(filename: "main.tf") == .hcl)
+        #expect(EditorLanguage.detect(filename: "schema.graphql") == .graphql)
+        #expect(EditorLanguage.detect(filename: "api.proto") == .protobuf)
+        #expect(EditorLanguage.detect(filename: ".zshrc") == .shell)
+        #expect(EditorLanguage.detect(filename: ".gitconfig") == .toml)
+        #expect(EditorLanguage.detect(filename: "Brewfile") == .ruby)
+        #expect(EditorLanguage.detect(filename: "notes.txt") == .plainText)
+        #expect(EditorLanguage.detect(filename: "tool", firstLine: "#!/usr/bin/env python3") == .python)
+        #expect(EditorLanguage.detect(filename: "tool", firstLine: "#!/bin/bash") == .shell)
+        #expect(EditorLanguage.detect(filename: "tool", firstLine: "#!/usr/bin/env node") == .javascript)
+    }
+
+    @Test("Highlights keywords, strings, and comments with comment/string winning precedence")
+    func highlightPrecedence() {
+        let code = """
+        let title = "func fake()"
+        // func commented()
+        func greet() { return 42 }
+        """
+        let spans = SyntaxHighlighter.highlight(text: code, language: .swift)
+        #expect(!spans.isEmpty)
+
+        let ns = code as NSString
+        func lastKind(of needle: String) -> SyntaxTokenKind? {
+            let target = ns.range(of: needle)
+            var found: SyntaxTokenKind?
+            for span in spans {
+                if span.range.location <= target.location &&
+                    span.range.location + span.range.length >= target.location + target.length {
+                    found = span.kind
+                }
+            }
+            return found
+        }
+
+        #expect(lastKind(of: "let") == .keyword)
+        #expect(lastKind(of: "func fake()") == .string)
+        #expect(lastKind(of: "func commented()") == .comment)
+        #expect(lastKind(of: "return") == .keyword)
+        #expect(lastKind(of: "42") == .number)
+    }
+
+    @Test("Plain text returns no spans and text metrics compute line/column accurately")
+    func plainTextAndMetrics() {
+        #expect(SyntaxHighlighter.highlight(text: "func test() {}", language: .plainText).isEmpty)
+
+        let sample = "abc\ndefg\nhi"
+        #expect(EditorTextMetrics.lineCount(in: sample) == 3)
+        #expect(EditorTextMetrics.lineCount(in: "") == 1)
+
+        let pos0 = EditorTextMetrics.lineAndColumn(in: sample, utf16Offset: 0)
+        #expect(pos0.line == 1 && pos0.column == 1)
+
+        let pos4 = EditorTextMetrics.lineAndColumn(in: sample, utf16Offset: 4)
+        #expect(pos4.line == 2 && pos4.column == 1)
+
+        let pos10 = EditorTextMetrics.lineAndColumn(in: sample, utf16Offset: 10)
+        #expect(pos10.line == 3 && pos10.column == 2)
+    }
+}
+
+@Suite("EditorFileTree")
+struct EditorFileTreeTests {
+    @Test("Lists directory symlinks as expandable and preserves logical paths")
+    func directorySymlinkExpansion() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-tree-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let realDir = tmp.appendingPathComponent("real", isDirectory: true)
+        let innerFile = realDir.appendingPathComponent("hello.swift")
+        let linkDir = tmp.appendingPathComponent("link-to-real", isDirectory: false)
+        let brokenLink = tmp.appendingPathComponent("broken-link", isDirectory: false)
+
+        try fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+        try "print(1)\n".write(to: innerFile, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: linkDir, withDestinationURL: realDir)
+        try fm.createSymbolicLink(at: brokenLink, withDestinationURL: tmp.appendingPathComponent("missing"))
+
+        let entries = try EditorFileTreeService.listDirectory(tmp)
+        let linkNode = try #require(entries.first { $0.name == "link-to-real" })
+        #expect(linkNode.isSymlink)
+        #expect(linkNode.isDirectory)
+        #expect(linkNode.isExpandable)
+        #expect(!linkNode.isBrokenSymlink)
+
+        let brokenNode = try #require(entries.first { $0.name == "broken-link" })
+        #expect(brokenNode.isSymlink)
+        #expect(brokenNode.isBrokenSymlink)
+
+        let insideLink = try EditorFileTreeService.listDirectory(linkNode.url)
+        let nestedFile = try #require(insideLink.first { $0.name == "hello.swift" })
+        #expect(nestedFile.url.path == linkDir.appendingPathComponent("hello.swift").standardizedFileURL.path)
+    }
+
+    @Test("Computes ancestor paths for sidebar auto-reveal")
+    func ancestorPaths() {
+        let root = URL(fileURLWithPath: "/Users/test/project", isDirectory: true)
+        let file = URL(fileURLWithPath: "/Users/test/project/Sources/App/main.swift", isDirectory: false)
+        let ancestors = EditorFileTreeService.ancestorPaths(from: root, to: file)
+        #expect(ancestors == [
+            "/Users/test/project/Sources",
+            "/Users/test/project/Sources/App"
+        ])
+
+        let outside = URL(fileURLWithPath: "/tmp/other.txt", isDirectory: false)
+        #expect(EditorFileTreeService.ancestorPaths(from: root, to: outside).isEmpty)
+
+        let directChild = URL(fileURLWithPath: "/Users/test/project/README.md", isDirectory: false)
+        #expect(EditorFileTreeService.ancestorPaths(from: root, to: directChild).isEmpty)
+    }
+}
+
+@Suite("EditorStateStore")
+struct EditorStateStoreTests {
+    @Test("Defaults to hidden sidebar and multi-pane open mode, round-trips state, and decodes legacy JSON")
+    func stateRoundTrip() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-state-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let stateURL = tmp.appendingPathComponent("state.json")
+        let store = EditorStateStore(stateFileURL: stateURL)
+        let defaults = store.load()
+        #expect(defaults.sidebarVisible == false)
+        #expect(defaults.openFilesInPanes == true)
+
+        let updated = EditorPersistedState(
+            sidebarVisible: true,
+            sidebarWidth: 280,
+            showHiddenFiles: true,
+            fontSize: 14,
+            wordWrap: false,
+            openFilesInPanes: false
+        )
+        try store.save(updated)
+        #expect(store.load() == updated)
+
+        // Legacy JSON lacking openFilesInPanes should default to multi-pane mode (true)
+        let legacyJSON = #"{"fontSize":13,"showHiddenFiles":true,"sidebarVisible":true,"sidebarWidth":260,"wordWrap":false}"#
+        try legacyJSON.write(to: stateURL, atomically: true, encoding: .utf8)
+        let migrated = store.load()
+        #expect(migrated.sidebarVisible == true)
+        #expect(migrated.sidebarWidth == 260)
+        #expect(migrated.showHiddenFiles == true)
+        #expect(migrated.fontSize == 13)
+        #expect(migrated.wordWrap == false)
+        #expect(migrated.openFilesInPanes == true)
+    }
+}
+
+@Suite("EditorSearch")
+struct EditorSearchTests {
+    @Test("Finds case-insensitive match ranges and handles empty input")
+    func matchRanges() {
+        #expect(EditorSearchService.matchRanges(in: "Hello world", query: "").isEmpty)
+        #expect(EditorSearchService.matchRanges(in: "", query: "a").isEmpty)
+
+        let ranges = EditorSearchService.matchRanges(in: "Foo bar FOO baz foo", query: "foo")
+        #expect(ranges.count == 3)
+        #expect(ranges[0] == NSRange(location: 0, length: 3))
+        #expect(ranges[1] == NSRange(location: 8, length: 3))
+        #expect(ranges[2] == NSRange(location: 16, length: 3))
+    }
+
+    @Test("Replaces a single match with index normalization and wrapping")
+    func replaceSingle() throws {
+        let first = try #require(EditorSearchService.replaceMatch(in: "one TWO two", query: "two", replacement: "2", matchIndex: 0))
+        #expect(first.text == "one 2 two")
+        #expect(first.remainingCount == 1)
+        #expect(first.nextMatchIndex == 0)
+
+        let wrapped = try #require(EditorSearchService.replaceMatch(in: "cat CAT dog", query: "cat", replacement: "fox", matchIndex: 5))
+        #expect(wrapped.text == "cat fox dog")
+        #expect(wrapped.remainingCount == 1)
+        #expect(wrapped.nextMatchIndex == 0)
+
+        #expect(EditorSearchService.replaceMatch(in: "abc", query: "xyz", replacement: "1", matchIndex: 0) == nil)
+    }
+
+    @Test("Replace All handles self-containing replacements safely")
+    func replaceAll() {
+        let doubled = EditorSearchService.replaceAll(in: "a-b-A", query: "a", replacement: "aa")
+        #expect(doubled.text == "aa-b-aa")
+        #expect(doubled.count == 2)
+
+        let none = EditorSearchService.replaceAll(in: "hello", query: "zzz", replacement: "x")
+        #expect(none.text == "hello")
+        #expect(none.count == 0)
+    }
+}
+
+@Suite("EditorSafetyAndMetrics")
+struct EditorSafetyAndMetricsTests {
+    @Test("Computes lineStartOffsets and O(log N) line numbers accurately")
+    func lineStartOffsetsAndBinarySearch() {
+        let sample = "alpha\nbeta\ngamma\n"
+        let starts = EditorTextMetrics.lineStartOffsets(in: sample)
+        #expect(starts == [0, 6, 11, 17])
+        #expect(EditorTextMetrics.lineNumber(atUTF16Offset: 0, inLineStarts: starts) == 1)
+        #expect(EditorTextMetrics.lineNumber(atUTF16Offset: 5, inLineStarts: starts) == 1)
+        #expect(EditorTextMetrics.lineNumber(atUTF16Offset: 6, inLineStarts: starts) == 2)
+        #expect(EditorTextMetrics.lineNumber(atUTF16Offset: 10, inLineStarts: starts) == 2)
+        #expect(EditorTextMetrics.lineNumber(atUTF16Offset: 11, inLineStarts: starts) == 3)
+        #expect(EditorTextMetrics.lineNumber(atUTF16Offset: 17, inLineStarts: starts) == 4)
+    }
+
+    @MainActor
+    @Test("Dirty-close guard protects unsaved edits on closeTab and closePane")
+    func dirtyCloseGuard() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-guard-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+
+        let store = EditorWorkspaceStore(stateStore: stateStore)
+        let firstPane = store.activePane
+        let dirtyTab = firstPane.activeTab
+        dirtyTab.text = "unsaved work"
+        #expect(dirtyTab.isDirty)
+        #expect(dirtyTab.lineCount == 1)
+
+        // Closing dirty tab should set pendingCloseAction and preserve the tab
+        store.closeTab(id: dirtyTab.id, in: firstPane.id)
+        #expect(store.pendingCloseAction == .closeTab(tabID: dirtyTab.id, paneID: firstPane.id))
+        #expect(firstPane.activeTab.text == "unsaved work")
+
+        // Cancelling keeps the edits intact
+        store.cancelPendingClose()
+        #expect(store.pendingCloseAction == nil)
+        #expect(firstPane.activeTab.text == "unsaved work")
+
+        // Splitting and closing a dirty pane also triggers pendingCloseAction
+        store.splitActivePane(axis: .horizontal)
+        #expect(store.panes.count == 2)
+        store.closePane(id: firstPane.id)
+        #expect(store.pendingCloseAction == .closePane(paneID: firstPane.id))
+        #expect(store.panes.count == 2)
+
+        // Discarding executes the pending close
+        store.discardPendingClose()
+        #expect(store.pendingCloseAction == nil)
+        #expect(store.panes.count == 1)
+    }
+
+    @MainActor
+    @Test("Non-UTF-8 and unreadable files open read-only with explicit loadError and block saving")
+    func utf8ReadErrorProtection() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-utf8-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let binaryURL = tmp.appendingPathComponent("binary.dat")
+        let invalidBytes = Data([0xFF, 0xFE, 0x00, 0x80, 0xC3, 0x28])
+        try invalidBytes.write(to: binaryURL)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+
+        let store = EditorWorkspaceStore(initialFileURLs: [binaryURL], stateStore: stateStore)
+        let tab = store.activePane.activeTab
+        #expect(tab.isReadOnly)
+        #expect(tab.loadError != nil)
+        #expect(!tab.isDirty)
+        #expect(store.writeTab(tab, to: binaryURL) == false)
+        #expect(try Data(contentsOf: binaryURL) == invalidBytes)
+
+        // EmbeddedEditorModel must also protect invalid UTF-8 files
+        let embedded = EmbeddedEditorModel(targetDirectory: tmp, existingFileURL: binaryURL)
+        #expect(embedded.isReadOnly)
+        #expect(embedded.loadError != nil)
+        #expect(!embedded.isDirty)
+        #expect(embedded.save() == false)
+        #expect(try Data(contentsOf: binaryURL) == invalidBytes)
+    }
+
+    @MainActor
+    @Test("isLoading blocks saving and dot/dotdot filenames are rejected")
+    func loadingSaveGuardAndDotFilenameValidation() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-loading-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let targetURL = tmp.appendingPathComponent("large.txt")
+        try "original-content".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        try stateStore.save(EditorPersistedState(openFilesInPanes: false))
+        let store = EditorWorkspaceStore(stateStore: stateStore)
+
+        // While isLoading == true, writeTab must be blocked and disk file untouched
+        let loadingTab = EditorTabModel(fileURL: targetURL, text: "", loadError: nil, isLoading: true)
+        #expect(!loadingTab.isDirty)
+        #expect(store.writeTab(loadingTab, to: targetURL) == false)
+        #expect(try String(contentsOf: targetURL, encoding: .utf8) == "original-content")
+
+        // EmbeddedEditorModel with isLoading == true must also block save()
+        let embedded = EmbeddedEditorModel(targetDirectory: tmp, existingFileURL: targetURL)
+        embedded.isLoading = true
+        embedded.text = ""
+        #expect(!embedded.isDirty)
+        #expect(embedded.save() == false)
+        #expect(try String(contentsOf: targetURL, encoding: .utf8) == "original-content")
+
+        // Reject "." and ".." in EmbeddedEditorModel.save() and EditorWorkspaceStore.commitInlineSave(for:)
+        let untitledEmbedded = EmbeddedEditorModel(targetDirectory: tmp)
+        untitledEmbedded.filenameDraft = "."
+        #expect(untitledEmbedded.save() == false)
+        #expect(untitledEmbedded.errorMessage != nil)
+        untitledEmbedded.filenameDraft = ".."
+        #expect(untitledEmbedded.save() == false)
+        #expect(untitledEmbedded.errorMessage != nil)
+
+        let pane = store.activePane
+        pane.beginInlineSave(in: tmp, suggestedName: ".")
+        store.commitInlineSave(for: pane)
+        #expect(pane.saveError != nil)
+        #expect(pane.isPromptingFilename == true)
+
+        pane.saveFilenameDraft = ".."
+        pane.saveError = nil
+        store.commitInlineSave(for: pane)
+        #expect(pane.saveError != nil)
+        #expect(pane.isPromptingFilename == true)
+
+        // activateQuadPane guards dirty tabs when panes.count > 4
+        for _ in 0..<4 {
+            store.splitActivePane(axis: .horizontal)
+        }
+        #expect(store.panes.count == 5)
+        store.panes[4].activeTab.text = "unsaved in fifth pane"
+        store.activateQuadPane()
+        #expect(store.pendingCloseAction == .activateQuadPane)
+        #expect(store.panes.count == 5)
+        store.cancelPendingClose()
+        #expect(store.panes.count == 5)
+    }
+}
+
+@Suite("EditorDesignSystemAlignment")
+struct EditorDesignSystemAlignmentTests {
+    private struct RawPalettesFile: Decodable {
+        let themes: [RawPalette]
+    }
+
+    private struct RawPalette: Decodable {
+        let id: String
+        let name: String
+        let mode: String
+        let accent: String
+        let bg_dim: String
+        let bg: String
+        let bg1: String
+        let bg2: String
+        let bg3: String
+        let fg: String
+        let grey: String
+        let grey2: String
+        let red: String
+        let orange: String
+        let yellow: String
+        let green: String
+        let aqua: String
+        let blue: String
+        let purple: String
+        let selection_bg: String?
+
+        func toPalette() -> EditorThemePalette {
+            let accentHex: String
+            switch accent {
+            case "pink", "red": accentHex = red
+            case "graphite": accentHex = grey
+            case "orange": accentHex = orange
+            case "yellow": accentHex = yellow
+            case "green": accentHex = green
+            case "aqua": accentHex = aqua
+            case "purple": accentHex = purple
+            default: accentHex = blue
+            }
+            return EditorThemePalette(
+                id: id,
+                name: name,
+                mode: mode,
+                accent: accent,
+                accentHex: accentHex,
+                bgDim: bg_dim,
+                bg: bg,
+                bg1: bg1,
+                bg2: bg2,
+                bg3: bg3,
+                fg: fg,
+                grey: grey,
+                grey2: grey2,
+                red: red,
+                orange: orange,
+                yellow: yellow,
+                green: green,
+                aqua: aqua,
+                blue: blue,
+                purple: purple,
+                selectionBg: selection_bg ?? bg2
+            )
+        }
+    }
+
+    private static func loadAllPalettes() throws -> [EditorThemePalette] {
+        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        for _ in 0..<10 {
+            for rel in ["fixtures/palettes.json", "themes/palettes.json"] {
+                let candidate = dir.appendingPathComponent(rel)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    let data = try Data(contentsOf: candidate)
+                    let decoded = try JSONDecoder().decode(RawPalettesFile.self, from: data)
+                    return decoded.themes.map { $0.toPalette() }
+                }
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path { break }
+            dir = parent
+        }
+        throw NSError(domain: "EditorDesignSystemAlignmentTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "fixtures/palettes.json or themes/palettes.json not found"])
+    }
+
+    private static func srgb(_ color: NSColor) -> SRGBColor {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        return SRGBColor(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
+    }
+
+    @MainActor
+    @Test("All 14 palettes pass WCAG >= 4.5:1 for syntax tokens, search highlights, and active gutter line numbers")
+    func syntaxSearchAndGutterContrastAllPalettes() throws {
+        let palettes = try Self.loadAllPalettes()
+        #expect(palettes.count == 14)
+
+        let allTokenKinds: [SyntaxTokenKind] = [
+            .keyword, .string, .comment, .number, .type, .function,
+            .property, .preprocessor, .heading, .tag, .operatorToken
+        ]
+
+        for palette in palettes {
+            for kind in allTokenKinds {
+                let tokenColor = Self.srgb(CodeTextView.Coordinator.syntaxColor(for: kind, theme: palette))
+                let ratio = tokenColor.contrastRatio(against: palette.bgSRGB)
+                #expect(ratio >= 4.5, "Palette \(palette.id) token \(kind) contrast \(ratio) < 4.5")
+            }
+
+            let activeSearch = CodeTextView.Coordinator.searchHighlightAttributes(isActive: true, theme: palette)
+            let activeBg = try #require(activeSearch[.backgroundColor] as? NSColor)
+            let activeFg = try #require(activeSearch[.foregroundColor] as? NSColor)
+            let activeRatio = Self.srgb(activeFg).contrastRatio(against: Self.srgb(activeBg))
+            #expect(activeRatio >= 4.5, "Palette \(palette.id) active search contrast \(activeRatio) < 4.5")
+
+            let inactiveSearch = CodeTextView.Coordinator.searchHighlightAttributes(isActive: false, theme: palette)
+            let inactiveBg = try #require(inactiveSearch[.backgroundColor] as? NSColor)
+            let inactiveFg = try #require(inactiveSearch[.foregroundColor] as? NSColor)
+            let inactiveRatio = Self.srgb(inactiveFg).contrastRatio(against: Self.srgb(inactiveBg))
+            #expect(inactiveRatio >= 4.5, "Palette \(palette.id) inactive search contrast \(inactiveRatio) < 4.5")
+
+            let gutterActiveFg = palette.fgOnBg1SRGB
+            let gutterRatioSolid = gutterActiveFg.contrastRatio(against: palette.bg1SRGB)
+            let gutterRatioBlended = gutterActiveFg.contrastRatio(against: palette.bg1SRGB.composited(over: palette.bgDimSRGB, alpha: 0.65))
+            #expect(gutterRatioSolid >= 4.5, "Palette \(palette.id) gutter solid contrast \(gutterRatioSolid) < 4.5")
+            #expect(gutterRatioBlended >= 4.5, "Palette \(palette.id) gutter blended contrast \(gutterRatioBlended) < 4.5")
+        }
+    }
+
+    @MainActor
+    @Test("Gutter width dynamically accommodates large font sizes and high line counts without clipping")
+    func gutterWidthScalesWithFontSize() {
+        let host = CodeEditorHostView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        host.gutterView.lineStartOffsets = Array(repeating: 0, count: 100_000)
+
+        host.gutterView.editorFont = CodeTextView.resolvedEditorFont(size: 12.5)
+        host.updateGutterWidthIfNeeded()
+        let widthSmall = host.currentGutterWidth
+
+        host.gutterView.editorFont = CodeTextView.resolvedEditorFont(size: 26)
+        host.updateGutterWidthIfNeeded()
+        let widthLarge = host.currentGutterWidth
+
+        let measuredLarge = ceil(("888888" as NSString).size(withAttributes: [.font: host.gutterView.numberFont]).width)
+        #expect(widthLarge >= measuredLarge + 20)
+        #expect(widthLarge > widthSmall + 20)
+    }
+
+    @MainActor
+    @Test("Editor main menu uses DotfilesMainMenu with Redo ⇧⌘Z, Close Tab/Pane ⌘W, and Close Window ⇧⌘W")
+    func editorMainMenuShortcuts() throws {
+        _ = NSApplication.shared
+        let delegate = EditorAppDelegate()
+        let menu = delegate.buildMainMenu()
+
+        let editMenu = try #require(menu.items.first(where: { $0.submenu?.title == "Edit" })?.submenu)
+        let redo = try #require(editMenu.items.first(where: { $0.title == "Redo" }))
+        #expect(redo.keyEquivalent == "z")
+        #expect(redo.keyEquivalentModifierMask == [.command, .shift])
+
+        let fileMenu = try #require(menu.items.first(where: { $0.submenu?.title == "File" })?.submenu)
+        let closeTab = try #require(fileMenu.items.first(where: { $0.title == "Close Tab or Pane" }))
+        #expect(closeTab.keyEquivalent == "w")
+        #expect(closeTab.keyEquivalentModifierMask == [.command])
+
+        let windowMenu = try #require(menu.items.last?.submenu)
+        let closeWindow = try #require(windowMenu.items.first(where: { $0.title == "Close Window" }))
+        #expect(closeWindow.keyEquivalent == "w")
+        #expect(closeWindow.keyEquivalentModifierMask == [.command, .shift])
+
+        let allItems = menu.items.compactMap(\.submenu).flatMap(\.items)
+        let cmdWItems = allItems.filter { $0.keyEquivalent == "w" && $0.keyEquivalentModifierMask == [.command] }
+        #expect(cmdWItems.count == 1)
+    }
+
+    @MainActor
+    @Test("Gutter numberFont matches editorFont family and size offset")
+    func gutterNumberFontMatchesEditorFont() {
+        let gutter = LineNumberGutterView(frame: NSRect(x: 0, y: 0, width: 60, height: 200))
+        let resolved = CodeTextView.resolvedEditorFont(size: 15)
+        gutter.editorFont = resolved
+        #expect(gutter.numberFont.pointSize == 13.5)
+        #expect(gutter.numberFont.familyName == resolved.familyName)
+
+        // Clamps to minimum 10pt for small editor fonts
+        gutter.editorFont = CodeTextView.resolvedEditorFont(size: 10)
+        #expect(gutter.numberFont.pointSize == 10)
+        #expect(gutter.numberFont.familyName == gutter.editorFont.familyName)
+    }
+
+    @MainActor
+    @Test("Language-aware sidebar file icons resolve accurately and pass WCAG >= 4.5:1 across all 14 palettes")
+    func sidebarLanguageFileIconsAndContrast() throws {
+        #expect(EditorSidebarFileIcon.resolve(filename: "App.swift") == .init(symbolName: "swift", semanticColor: .orange))
+        #expect(EditorSidebarFileIcon.resolve(filename: "script.py") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "app.rb") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "index.js") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "types.ts") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "lib.rs") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "main.go") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "core.c") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "engine.cpp") == .init(symbolName: "chevron.left.forwardslash.chevron.right", semanticColor: .blue))
+        #expect(EditorSidebarFileIcon.resolve(filename: "install.sh") == .init(symbolName: "terminal", semanticColor: .green))
+        #expect(EditorSidebarFileIcon.resolve(filename: "env.zsh") == .init(symbolName: "terminal", semanticColor: .green))
+        #expect(EditorSidebarFileIcon.resolve(filename: "run.bash") == .init(symbolName: "terminal", semanticColor: .green))
+        #expect(EditorSidebarFileIcon.resolve(filename: ".zshrc") == .init(symbolName: "terminal", semanticColor: .green))
+        #expect(EditorSidebarFileIcon.resolve(filename: "palettes.json") == .init(symbolName: "curlybraces", semanticColor: .yellow))
+        #expect(EditorSidebarFileIcon.resolve(filename: "Cargo.toml") == .init(symbolName: "curlybraces", semanticColor: .yellow))
+        #expect(EditorSidebarFileIcon.resolve(filename: "ci.yaml") == .init(symbolName: "curlybraces", semanticColor: .yellow))
+        #expect(EditorSidebarFileIcon.resolve(filename: "ci.yml") == .init(symbolName: "curlybraces", semanticColor: .yellow))
+        #expect(EditorSidebarFileIcon.resolve(filename: "Info.plist") == .init(symbolName: "curlybraces", semanticColor: .yellow))
+        #expect(EditorSidebarFileIcon.resolve(filename: "README.md") == .init(symbolName: "doc.richtext", semanticColor: .purple))
+        #expect(EditorSidebarFileIcon.resolve(filename: "notes.txt") == .init(symbolName: "doc.richtext", semanticColor: .purple))
+        #expect(EditorSidebarFileIcon.resolve(filename: "guide.rst") == .init(symbolName: "doc.richtext", semanticColor: .purple))
+        #expect(EditorSidebarFileIcon.resolve(filename: "logo.png") == .init(symbolName: "photo", semanticColor: .aqua))
+        #expect(EditorSidebarFileIcon.resolve(filename: "photo.jpg") == .init(symbolName: "photo", semanticColor: .aqua))
+        #expect(EditorSidebarFileIcon.resolve(filename: "icon.svg") == .init(symbolName: "photo", semanticColor: .aqua))
+        #expect(EditorSidebarFileIcon.resolve(filename: "hero.webp") == .init(symbolName: "photo", semanticColor: .aqua))
+        #expect(EditorSidebarFileIcon.resolve(filename: ".gitignore") == .init(symbolName: "gearshape", semanticColor: nil))
+        #expect(EditorSidebarFileIcon.resolve(filename: "ghostty.conf") == .init(symbolName: "gearshape", semanticColor: nil))
+        #expect(EditorSidebarFileIcon.resolve(filename: "LICENSE") == .init(symbolName: "doc.text", semanticColor: nil))
+
+        let palettes = try Self.loadAllPalettes()
+        let usedSemantics: [DotfilesSemanticColor] = [.orange, .blue, .green, .yellow, .purple, .aqua]
+        for palette in palettes {
+            for semantic in usedSemantics {
+                let ratio = palette.statusForegroundSRGB(for: semantic).contrastRatio(against: palette.bgDimSRGB)
+                #expect(ratio >= 4.5, "Palette \(palette.id) sidebar icon semantic \(semantic) contrast \(ratio) < 4.5")
+            }
+            let mutedRatio = palette.fgMutedSRGB.contrastRatio(against: palette.bgDimSRGB)
+            #expect(mutedRatio >= 4.5, "Palette \(palette.id) sidebar muted icon contrast \(mutedRatio) < 4.5")
+        }
+    }
+
+    @MainActor
+    @Test("EmbeddedEditorModel supports inline find state and persisted font zoom without clobbering state")
+    func embeddedEditorFindAndFontZoom() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("editor-embedded-find-zoom-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let initialState = EditorPersistedState(
+            sidebarVisible: true,
+            sidebarWidth: 275,
+            showHiddenFiles: true,
+            fontSize: 15,
+            wordWrap: false,
+            openFilesInPanes: false
+        )
+        try stateStore.save(initialState)
+
+        let model = EmbeddedEditorModel(targetDirectory: tmp, stateStore: stateStore)
+        #expect(model.fontSize == 15)
+        #expect(model.isFindBarVisible == false)
+        #expect(model.searchQuery.isEmpty)
+
+        // Toggle & focus find bar
+        model.focusSearch()
+        #expect(model.isFindBarVisible == true)
+        #expect(model.searchFocusTrigger == 1)
+
+        model.searchQuery = "alpha"
+        model.searchMatchCount = 3
+        #expect(model.activeSearchMatchIndex == 0)
+        model.findNext()
+        #expect(model.activeSearchMatchIndex == 1)
+        model.findNext()
+        #expect(model.activeSearchMatchIndex == 2)
+        model.findNext()
+        #expect(model.activeSearchMatchIndex == 0)
+        model.findPrevious()
+        #expect(model.activeSearchMatchIndex == 2)
+
+        // Updating searchQuery resets activeSearchMatchIndex
+        model.searchQuery = "beta"
+        #expect(model.activeSearchMatchIndex == 0)
+
+        model.closeFindBar()
+        #expect(model.isFindBarVisible == false)
+
+        model.toggleFindBar()
+        #expect(model.isFindBarVisible == true)
+        #expect(model.searchFocusTrigger == 2)
+
+        // Font zoom persists and preserves unrelated EditorPersistedState fields
+        model.adjustFontSize(delta: 2)
+        #expect(model.fontSize == 17)
+        let afterZoom = stateStore.load()
+        #expect(afterZoom.fontSize == 17)
+        #expect(afterZoom.sidebarVisible == true)
+        #expect(afterZoom.sidebarWidth == 275)
+        #expect(afterZoom.showHiddenFiles == true)
+        #expect(afterZoom.wordWrap == false)
+        #expect(afterZoom.openFilesInPanes == false)
+
+        // Clamps to [10, 26]
+        model.adjustFontSize(delta: 40)
+        #expect(model.fontSize == 26)
+        model.adjustFontSize(delta: -50)
+        #expect(model.fontSize == 10)
+
+        // Reset restores 12.5 and persists
+        model.resetFontSize()
+        #expect(model.fontSize == 12.5)
+        #expect(stateStore.load().fontSize == 12.5)
+    }
+
+    @MainActor
+    @Test("EditorAppDelegate Full Keyboard Access responder guard protects interactive controls and text views")
+    func editorFullKeyboardAccessGuard() {
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(nil) == false)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSView()) == false)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSButton()) == true)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSSegmentedControl()) == true)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSSlider()) == true)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSPopUpButton()) == true)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSTextField()) == true)
+        #expect(EditorAppDelegate.isInteractiveControlOrTextResponder(NSTextView()) == true)
+    }
+}

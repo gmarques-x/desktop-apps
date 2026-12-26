@@ -1,0 +1,7 @@
+.DS_Store
+__pycache__/
+*.pyc
+*/.build/
+*/build/
+config/core/config.json.bak
+config/core/.config.json*.tmp*
