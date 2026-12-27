@@ -33,7 +33,8 @@ if command -v swiftc >/dev/null 2>&1; then
             "$REPO/VPN/scripts/generate-icon.swift" \
             "$REPO/Files/scripts/generate-icon.swift" \
             "$REPO/Editor/scripts/generate-icon.swift" \
-            "$REPO/CommandCenter/scripts/generate-icon.swift"; do
+            "$REPO/CommandCenter/scripts/generate-icon.swift" \
+            "$REPO/Notes/scripts/generate-icon.swift"; do
     swiftc -parse "$sf"
   done
 else
@@ -44,7 +45,7 @@ echo "==> shell test: install.test.sh"
 bash "$REPO/tests/install.test.sh"
 
 if [ "$RUN_SWIFT_TESTS" = 1 ]; then
-  for pkg in DotfilesUI Core VPN Files Editor CommandCenter; do
+  for pkg in DotfilesUI Core VPN Files Editor CommandCenter Notes; do
     echo "==> swift test: $pkg"
     (cd "$REPO/$pkg" && swift test)
   done

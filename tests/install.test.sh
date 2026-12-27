@@ -22,10 +22,10 @@ pass() { printf '  ✓ %s\n' "$1"; }
 fail() { printf '  ✗ %s\n' "$1" >&2; exit 1; }
 
 # 1. Repo structure, .gitignore, config/core/config.json, and zero hardcoded /Users/ paths
-for pkg in DotfilesUI Core VPN Files Editor CommandCenter; do
+for pkg in DotfilesUI Core VPN Files Editor CommandCenter Notes; do
   [ -f "$REPO/$pkg/Package.swift" ] || fail "missing $pkg/Package.swift"
 done
-for app in Core VPN Files Editor CommandCenter; do
+for app in Core VPN Files Editor CommandCenter Notes; do
   [ -f "$REPO/$app/scripts/generate-icon.swift" ] || fail "missing $app/scripts/generate-icon.swift"
 done
 [ -x "$REPO/build-app.sh" ] || fail "missing executable build-app.sh"
@@ -35,6 +35,7 @@ done
 
 for ignored in Core/.build/ Core/build/ VPN/.build/ VPN/build/ Files/.build/ Files/build/ \
                Editor/.build/ Editor/build/ CommandCenter/.build/ CommandCenter/build/ \
+               Notes/.build/ Notes/build/ \
                config/core/config.json.bak config/core/.config.json.tmp.sample; do
   GIT_CONFIG_GLOBAL=/dev/null git -C "$REPO" check-ignore -q "$ignored" \
     || fail ".gitignore does not ignore: $ignored"
@@ -56,7 +57,7 @@ pass "Repo structure, .gitignore, config/core/config.json & /Users/ scan pass"
 
 # 2. build-app.sh --help and invalid arg rejection
 build_help="$(bash "$REPO/build-app.sh" --help)"
-printf '%s\n' "$build_help" | grep -q "Core|VPN|Files|Editor|CommandCenter" || fail "build-app.sh --help missing app list"
+printf '%s\n' "$build_help" | grep -q "Core|VPN|Files|Editor|CommandCenter|Notes" || fail "build-app.sh --help missing app list"
 printf '%s\n' "$build_help" | grep -q "DOTFILES_SIGN_IDENTITY" || fail "build-app.sh --help missing DOTFILES_SIGN_IDENTITY"
 printf '%s\n' "$build_help" | grep -q "Dotfiles Local" || fail "build-app.sh --help missing Dotfiles Local"
 if bash "$REPO/build-app.sh" UnknownApp >/dev/null 2>&1; then
@@ -69,7 +70,7 @@ pass "build-app.sh flags & validation work"
 
 # 3. parse_apps_list normalization, deduplication, and invalid token rejection
 all_parsed="$(parse_apps_list all | tr '\n' ' ')"
-[ "$all_parsed" = "core vpn files editor command-center " ] || fail "parse_apps_list all got: $all_parsed"
+[ "$all_parsed" = "core vpn files editor command-center notes " ] || fail "parse_apps_list all got: $all_parsed"
 mixed_parsed="$(parse_apps_list "VPN,CommandCenter,core,vpn,command-center" | tr '\n' ' ')"
 [ "$mixed_parsed" = "vpn command-center core " ] || fail "parse_apps_list mixed got: $mixed_parsed"
 if parse_apps_list "core,bogus" >/dev/null 2>&1; then
@@ -83,7 +84,7 @@ items_default="$(build_apps_checklist_json "" "$APPS_INSTALL_DIR")"
 python3 -B - "$items_default" <<'PY'
 import json, sys
 items = json.loads(sys.argv[1])
-assert [i["id"] for i in items] == ["core", "vpn", "files", "editor", "command-center"], items
+assert [i["id"] for i in items] == ["core", "vpn", "files", "editor", "command-center", "notes"], items
 assert all(i["selected"] is True for i in items), items
 by_id = {i["id"]: i for i in items}
 assert by_id["core"]["installed"] is True and by_id["core"]["badge"] == "installed"
@@ -124,9 +125,9 @@ chmod +x "$STUBS/build-app"
   BUILD_CONFIG="release"
   EXPLICIT_SIGN_ID=""
   export BUILD_LOG
-  install_selected_apps core vpn files editor command-center >/dev/null
+  install_selected_apps core vpn files editor command-center notes >/dev/null
 )
-for app in Core VPN Files Editor CommandCenter; do
+for app in Core VPN Files Editor CommandCenter Notes; do
   grep -qx "APPS_INSTALL_DIR=$APPS_INSTALL_DIR $app --release --install" "$BUILD_LOG" \
     || fail "install_selected_apps did not build $app --release --install"
   [ -d "$APPS_INSTALL_DIR/${app}.app" ] || fail "missing stub ${app}.app"
@@ -198,7 +199,7 @@ pass "Sandboxed seed_core_config seeds copy-if-missing and preserves user config
 # 8. Sandboxed uninstall_selected_apps (selective + full + Core shortcut restore + real config preserved)
 UNINSTALL_LOG="$ROOT/uninstall.log"
 : > "$UNINSTALL_LOG"
-for app in Core VPN Files Editor CommandCenter; do
+for app in Core VPN Files Editor CommandCenter Notes; do
   mkdir -p "$APPS_INSTALL_DIR/${app}.app/Contents/MacOS"
 done
 cat > "$APPS_INSTALL_DIR/Core.app/Contents/MacOS/Core" <<'SH'
@@ -217,11 +218,11 @@ chmod +x "$APPS_INSTALL_DIR/Core.app/Contents/MacOS/Core"
 
 (
   export UNINSTALL_LOG
-  APPS_UNINSTALL_SKIP_QUIT=1 uninstall_selected_apps core files editor command-center >/dev/null
+  APPS_UNINSTALL_SKIP_QUIT=1 uninstall_selected_apps core files editor command-center notes >/dev/null
 )
 grep -qx "Core --restore-shortcuts" "$UNINSTALL_LOG" \
   || fail "uninstall_selected_apps did not invoke Core --restore-shortcuts"
-for app in Core VPN Files Editor CommandCenter; do
+for app in Core VPN Files Editor CommandCenter Notes; do
   [ ! -e "$APPS_INSTALL_DIR/${app}.app" ] || fail "uninstall_selected_apps left ${app}.app"
 done
 [ "$(cat "$XDG_CONFIG_HOME/core/config.json")" = '{"custom":true}' ] \

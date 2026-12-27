@@ -1,10 +1,10 @@
 # desktop-apps
 
 ## Project
-Standalone macOS Swift 6 desktop suite at `~/Developer/desktop-apps` (`Core`, `VPN`, `Files`, `Editor`, `CommandCenter`) built on shared local package `DotfilesUI`.
+Standalone macOS Swift 6 desktop suite at `~/Developer/desktop-apps` (`Core`, `VPN`, `Files`, `Editor`, `CommandCenter`, `Notes`) built on shared local package `DotfilesUI`.
 - **Entrypoint**: `install.sh` (interactive Zen TUI app picker via `bin/install-tui.py`, `--apps`, `--plain`, `--non-interactive`, `--uninstall`, `--demo`).
 - **Builder**: `build-app.sh` (SwiftPM release/debug builds, icon generation, `"Dotfiles Local"` code signing, clean install into `/Applications`).
-- **Packages**: `DotfilesUI/`, `Core/`, `VPN/`, `Files/`, `Editor/`, `CommandCenter/`.
+- **Packages**: `DotfilesUI/`, `Core/`, `VPN/`, `Files/`, `Editor/`, `CommandCenter/`, `Notes/`.
 - **Support**: `config/core/config.json` (seed template copied only if `~/.config/core/config.json` is missing), `fixtures/palettes.json` (14-palette WCAG test fixture), `tests/`.
 
 ## Commands
@@ -18,6 +18,7 @@ bash tests/run-all.sh --swift-tests   # Above + `swift test` across all 6 Swift 
 ./build-app.sh Files --release        # Build Files.app into Files/build/Files.app
 ./build-app.sh Editor --release       # Build Editor.app into Editor/build/Editor.app
 ./build-app.sh CommandCenter --release # Build CommandCenter.app into CommandCenter/build/CommandCenter.app
+./build-app.sh Notes --release # Build Notes.app into Notes/build/Notes.app
 ```
 
 ## Done means

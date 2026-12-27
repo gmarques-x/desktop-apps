@@ -10,7 +10,7 @@
 #
 # Options:
 #   --apps LIST           Comma-separated apps to install/uninstall, or 'all'
-#                         (core, vpn, files, editor, command-center)
+#                         (core, vpn, files, editor, command-center, notes)
 #   --debug               Build Debug configuration
 #   --release             Build Release configuration (default)
 #   --make-cert           Create local "Dotfiles Local" code-signing cert before building
@@ -92,7 +92,7 @@ Editor, Command Center).
 
 Options:
   --apps LIST           Comma-separated list of apps or 'all'
-                        (core, vpn, files, editor, command-center)
+                        (core, vpn, files, editor, command-center, notes)
   --debug               Build Debug configuration
   --release             Build Release configuration (default)
   --make-cert           Create local "Dotfiles Local" code-signing cert before building
@@ -415,6 +415,7 @@ app_name_for_token() {
     files) printf 'Files' ;;
     editor) printf 'Editor' ;;
     command-center) printf 'CommandCenter' ;;
+    notes) printf 'Notes' ;;
     *) return 1 ;;
   esac
 }
@@ -426,6 +427,7 @@ app_label_for_token() {
     files) printf 'Files' ;;
     editor) printf 'Editor' ;;
     command-center) printf 'Command Center' ;;
+    notes) printf 'Notes' ;;
     *) return 1 ;;
   esac
 }
@@ -437,6 +439,7 @@ app_bundle_id_for_token() {
     files) printf 'com.dotfiles.files' ;;
     editor) printf 'com.dotfiles.editor' ;;
     command-center) printf 'com.dotfiles.command-center' ;;
+    notes) printf 'com.dotfiles.notes' ;;
     *) return 1 ;;
   esac
 }
@@ -451,11 +454,12 @@ normalize_app_token() {
     files) printf 'files' ;;
     editor) printf 'editor' ;;
     command-center|commandcenter) printf 'command-center' ;;
+    notes) printf 'notes' ;;
     *) return 1 ;;
   esac
 }
 
-ALL_APP_TOKENS=(core vpn files editor command-center)
+ALL_APP_TOKENS=(core vpn files editor command-center notes)
 
 # parse_apps_list CSV: outputs newline-delimited deduplicated canonical tokens.
 parse_apps_list() {
@@ -479,7 +483,7 @@ parse_apps_list() {
       return 0
     fi
     canon="$(normalize_app_token "$trimmed")" || {
-      printf 'install.sh: unknown app: %s (expected: core, vpn, files, editor, command-center, or all)\n' "$trimmed" >&2
+      printf 'install.sh: unknown app: %s (expected: core, vpn, files, editor, command-center, notes, or all)\n' "$trimmed" >&2
       return 2
     }
     case "$seen" in
@@ -512,6 +516,7 @@ catalog = [
     ("files", "Files", "Files.app", "Multi-pane tree file manager & Finder replacement"),
     ("editor", "Editor", "Editor.app", "Multi-pane code & text editor with syntax highlighting"),
     ("command-center", "Command Center", "CommandCenter.app", "Activity Monitor, Network Speed Test & Unified Console"),
+    ("notes", "Notes", "Notes.app", "Local Markdown Books/Chapters/Pages & vector diagrams"),
 ]
 
 items = []
@@ -815,6 +820,7 @@ pick_apps_plain() {
       3) normalized="${normalized:+$normalized,}files" ;;
       4) normalized="${normalized:+$normalized,}editor" ;;
       5) normalized="${normalized:+$normalized,}command-center" ;;
+      6) normalized="${normalized:+$normalized,}notes" ;;
       *) normalized="${normalized:+$normalized,}$item" ;;
     esac
   done

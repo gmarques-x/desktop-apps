@@ -7,7 +7,7 @@ DEFAULT_CERT_NAME="Dotfiles Local"
 usage() {
   cat <<'EOF'
 Usage:
-  ./build-app.sh <Core|VPN|Files|Editor|CommandCenter> [--debug|--release] [--install] [--sign-identity <name>] [--make-cert]
+  ./build-app.sh <Core|VPN|Files|Editor|CommandCenter|Notes> [--debug|--release] [--install] [--sign-identity <name>] [--make-cert]
   ./build-app.sh --make-cert [--sign-identity <name>]
 
 Options:
@@ -244,6 +244,14 @@ write_info_plist() {
     <key>NSNetworkVolumesUsageDescription</key>
     <string>Editor needs access to open and save files on network file shares.</string>'
       ;;
+    Notes)
+      extra_entries='    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Notes needs access to read and save your notes inside ~/Notes.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Notes needs access if you store or export diagrams on your Desktop.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Notes needs access if you export diagrams to your Downloads folder.</string>'
+      ;;
   esac
 
   cat > "$plist_path" <<EOF
@@ -291,7 +299,7 @@ EXPLICIT_SIGN_ID="${DOTFILES_SIGN_IDENTITY:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    Core|VPN|Files|Editor|CommandCenter)
+    Core|VPN|Files|Editor|CommandCenter|Notes)
       if [[ -n "$APP_NAME" ]]; then
         echo "ERROR: Multiple app names specified: $APP_NAME and $1" >&2
         usage >&2
@@ -345,7 +353,7 @@ if [[ "$MAKE_CERT" -eq 1 ]]; then
 fi
 
 if [[ -z "$APP_NAME" ]]; then
-  echo "ERROR: Specify an app to build (Core, VPN, Files, Editor, or CommandCenter) or --make-cert." >&2
+  echo "ERROR: Specify an app to build (Core, VPN, Files, Editor, CommandCenter, or Notes) or --make-cert." >&2
   usage >&2
   exit 1
 fi
@@ -375,6 +383,10 @@ case "$APP_NAME" in
     ;;
   CommandCenter)
     BUNDLE_ID="com.dotfiles.command-center"
+    EXTRA_PRODUCTS=()
+    ;;
+  Notes)
+    BUNDLE_ID="com.dotfiles.notes"
     EXTRA_PRODUCTS=()
     ;;
 esac

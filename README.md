@@ -1,12 +1,13 @@
 # desktop-apps
 
-Standalone suite of 5 native macOS Swift 6 desktop apps separated from [gmarques-x/dotfiles](https://github.com/gmarques-x/dotfiles):
+Standalone suite of 6 native macOS Swift 6 desktop apps separated from [gmarques-x/dotfiles](https://github.com/gmarques-x/dotfiles):
 
 - **Core** (`Core.app`) — Hyperkey, window snapping/tiling, app launcher, ScreenCaptureKit Cmd+Tab switcher, and Themes GUI (`com.dotfiles.core`)
 - **VPN** (`VPN.app`) — WireGuard menu-bar manager supporting `.conf` and encrypted `.conf.enc` profiles (`com.dotfiles.vpn`)
 - **Files** (`Files.app`) — Multi-pane tree file manager & Finder replacement (`com.dotfiles.files`)
 - **Editor** (`Editor.app`) — Multi-pane code & text editor with syntax highlighting (`com.dotfiles.editor`)
 - **Command Center** (`CommandCenter.app`) — Native Activity Monitor, live Network throughput & `networkQuality` speed test, Unified Console log streamer, and Launch Agents manager (`com.dotfiles.command-center`)
+- **Notes** (`Notes.app`) — Local-first `~/Notes` Books → Chapters → Pages workspace with a Notion-style zero-Markdown block editor and inline/maximized vector diagrams (`com.dotfiles.notes`)
 
 Shared UI tokens, contrast-safe theming, top-bar chrome, and main-menu helpers live in `DotfilesUI/`.
 
@@ -54,6 +55,7 @@ By default, builds sign with the `"Dotfiles Local"` identity in your login keych
 ./build-app.sh Files --release --install
 ./build-app.sh Editor --release --install
 ./build-app.sh CommandCenter --release --install
+./build-app.sh Notes --release --install
 ```
 
 ## Loose Theme Integration with `dotfiles`
