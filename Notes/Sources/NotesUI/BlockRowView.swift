@@ -357,29 +357,13 @@ public struct BlockRowView: View {
 
         case let .diagram(title, relativePath):
             let diagramURL = pageURL.deletingLastPathComponent().appendingPathComponent(relativePath)
-            // Replaced with DiagramInlineCardView in Task 7
-            HStack(spacing: 10) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .foregroundStyle(theme.statusForegroundColor(for: .aqua))
-                Text(title.isEmpty ? "Diagram" : title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBg1Color)
-                Spacer()
-                Button("Maximize") {
+            DiagramInlineCardView(
+                fileURL: diagramURL,
+                title: title.isEmpty ? "Diagram" : title,
+                theme: theme,
+                onMaximize: {
                     onMaximizeDiagram(diagramURL, title.isEmpty ? "Diagram" : title)
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(theme.accentForegroundColor)
-            }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .fill(theme.bg1Color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
             )
 
         case let .rawMarkdown(raw):

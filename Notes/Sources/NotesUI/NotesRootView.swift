@@ -136,16 +136,15 @@ public struct NotesRootView: View {
             } else {
                 NotesEmptyStateView(store: store, theme: theme)
             }
-        case let .maximizedDiagram(_, title, returnURL):
-            // Replaced with DiagramMaximizedView in Task 7
-            VStack(spacing: 12) {
-                Text(title)
-                    .font(.system(size: 20, weight: .semibold))
-                if returnURL != nil {
-                    Button("Back to Page") { store.exitMaximizedDiagram() }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case let .maximizedDiagram(url, title, returnURL):
+            DiagramMaximizedView(
+                store: store,
+                fileURL: url,
+                title: title,
+                returnToPageURL: returnURL,
+                theme: theme
+            )
+            .id(url)
         }
     }
 
