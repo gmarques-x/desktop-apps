@@ -272,6 +272,18 @@ public final class NotesLibraryStore: @unchecked Sendable {
 
     // MARK: - Duplicate / Move / Delete / Reorder
 
+    public static func validatedInlineAssetURL(relativePath: String, inChapter chapterURL: URL) -> URL? {
+        guard MarkdownBlockCodec.isSafeAssetRelativePath(relativePath) else { return nil }
+        let assetsDir = chapterURL.appendingPathComponent(assetsFolderName, isDirectory: true).standardizedFileURL
+        let candidate = chapterURL.appendingPathComponent(relativePath).standardizedFileURL
+        let prefix = assetsDir.path.hasSuffix("/") ? assetsDir.path : assetsDir.path + "/"
+        guard candidate.path.hasPrefix(prefix),
+              candidate.deletingLastPathComponent() == assetsDir else {
+            return nil
+        }
+        return candidate
+    }
+
     public func duplicatePage(at url: URL) throws -> NotesPageEntry {
         let parent = url.deletingLastPathComponent()
         let isDiagram = url.lastPathComponent.lowercased().hasSuffix(Self.diagramExtension)
@@ -290,8 +302,8 @@ public final class NotesLibraryStore: @unchecked Sendable {
             let assetsURL = parent.appendingPathComponent(Self.assetsFolderName, isDirectory: true)
             try fileManager.createDirectory(at: assetsURL, withIntermediateDirectories: true)
             for relPath in refs {
-                let srcAsset = parent.appendingPathComponent(relPath)
-                guard fileManager.fileExists(atPath: srcAsset.path) else { continue }
+                guard let srcAsset = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: parent),
+                      fileManager.fileExists(atPath: srcAsset.path) else { continue }
                 let assetBase = Self.displayTitle(for: srcAsset)
                 let dstAsset = uniqueFileURL(baseName: "\(assetBase)-copy", ext: Self.diagramExtension, in: assetsURL)
                 try fileManager.copyItem(at: srcAsset, to: dstAsset)
@@ -332,9 +344,9 @@ public final class NotesLibraryStore: @unchecked Sendable {
                     try fileManager.createDirectory(at: dstAssets, withIntermediateDirectories: true)
 
                     for relPath in refs {
-                        let srcAsset = srcParent.appendingPathComponent(relPath)
-                        guard fileManager.fileExists(atPath: srcAsset.path) else { continue }
-                        let desiredDst = dstParent.appendingPathComponent(relPath)
+                        guard let srcAsset = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: srcParent),
+                              let desiredDst = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: dstParent),
+                              fileManager.fileExists(atPath: srcAsset.path) else { continue }
                         let finalDst: URL
                         if fileManager.fileExists(atPath: desiredDst.path) {
                             finalDst = uniqueFileURL(baseName: Self.displayTitle(for: srcAsset), ext: Self.diagramExtension, in: dstAssets)
@@ -375,8 +387,8 @@ public final class NotesLibraryStore: @unchecked Sendable {
         var exclusive: [URL] = []
         var shared: [URL] = []
         for rel in refs {
-            let assetURL = chapterURL.appendingPathComponent(rel)
-            guard fileManager.fileExists(atPath: assetURL.path) else { continue }
+            guard let assetURL = Self.validatedInlineAssetURL(relativePath: rel, inChapter: chapterURL),
+                  fileManager.fileExists(atPath: assetURL.path) else { continue }
             if otherRefs.contains(rel) {
                 shared.append(assetURL)
             } else {
@@ -657,43 +669,25 @@ public final class NotesLibraryStore: @unchecked Sendable {
     }
 
     private static func minimalDiagramJSON(id: String, title: String, sampleNodes: Bool) -> Data {
-        let escTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
-        let nodesJSON: String
-        let edgesJSON: String
+        let nodes: [DiagramNode]
+        let edges: [DiagramEdge]
         if sampleNodes {
-            nodesJSON = """
-            [
-              {"id":"n1","kind":"roundedRect","x":70,"y":120,"width":132,"height":56,"text":"Idea","fillColor":"green","strokeColor":"green","strokeWidth":1.5,"fontSize":13,"zIndex":0},
-              {"id":"n2","kind":"roundedRect","x":264,"y":120,"width":132,"height":56,"text":"Design","fillColor":"blue","strokeColor":"blue","strokeWidth":1.5,"fontSize":13,"zIndex":1},
-              {"id":"n3","kind":"roundedRect","x":458,"y":120,"width":132,"height":56,"text":"Ship","fillColor":"orange","strokeColor":"orange","strokeWidth":1.5,"fontSize":13,"zIndex":2}
+            nodes = [
+                DiagramNode(id: "n1", kind: .roundedRect, x: 70, y: 120, width: 132, height: 56, text: "Idea", fillColor: .green, strokeColor: .green, strokeWidth: 1.5, fontSize: 13, zIndex: 0),
+                DiagramNode(id: "n2", kind: .roundedRect, x: 264, y: 120, width: 132, height: 56, text: "Design", fillColor: .blue, strokeColor: .blue, strokeWidth: 1.5, fontSize: 13, zIndex: 1),
+                DiagramNode(id: "n3", kind: .roundedRect, x: 458, y: 120, width: 132, height: 56, text: "Ship", fillColor: .orange, strokeColor: .orange, strokeWidth: 1.5, fontSize: 13, zIndex: 2)
             ]
-            """
-            edgesJSON = """
-            [
-              {"id":"e1","style":"curved","start":{"nodePort":{"nodeId":"n1","port":"right"}},"end":{"nodePort":{"nodeId":"n2","port":"left"}},"startArrow":"none","endArrow":"arrow","dashed":false,"strokeColor":"neutral","strokeWidth":1.5,"label":""},
-              {"id":"e2","style":"curved","start":{"nodePort":{"nodeId":"n2","port":"right"}},"end":{"nodePort":{"nodeId":"n3","port":"left"}},"startArrow":"none","endArrow":"arrow","dashed":false,"strokeColor":"neutral","strokeWidth":1.5,"label":""}
+            edges = [
+                DiagramEdge(id: "e1", style: .curved, start: .nodePort(nodeId: "n1", port: .right), end: .nodePort(nodeId: "n2", port: .left), startArrow: .none, endArrow: .arrow, dashed: false, strokeColor: .neutral, strokeWidth: 1.5, label: ""),
+                DiagramEdge(id: "e2", style: .curved, start: .nodePort(nodeId: "n2", port: .right), end: .nodePort(nodeId: "n3", port: .left), startArrow: .none, endArrow: .arrow, dashed: false, strokeColor: .neutral, strokeWidth: 1.5, label: "")
             ]
-            """
         } else {
-            nodesJSON = "[]"
-            edgesJSON = "[]"
+            nodes = []
+            edges = []
         }
-        let json = """
-        {
-          "version": 1,
-          "id": "\(id)",
-          "title": "\(escTitle)",
-          "canvas": {
-            "panX": 0,
-            "panY": 0,
-            "zoom": 1.0,
-            "snapToGrid": true,
-            "gridSize": 16
-          },
-          "nodes": \(nodesJSON),
-          "edges": \(edgesJSON)
-        }
-        """
-        return Data(json.utf8)
+        let doc = DiagramDocument(version: 1, id: id, title: title, canvas: DiagramCanvasState(), nodes: nodes, edges: edges)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? encoder.encode(doc)) ?? Data("{}".utf8)
     }
 }

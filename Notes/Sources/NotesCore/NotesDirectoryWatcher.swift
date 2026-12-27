@@ -52,6 +52,7 @@ public final class NotesDirectoryWatcher: @unchecked Sendable {
         guard running else { return }
 
         let fm = FileManager.default
+        let maxWatchedDirectories = 64
         var directories: [URL] = [rootURL]
         if let books = try? fm.contentsOfDirectory(
             at: rootURL,
@@ -59,6 +60,7 @@ public final class NotesDirectoryWatcher: @unchecked Sendable {
             options: [.skipsHiddenFiles]
         ) {
             for book in books where (try? book.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                guard directories.count < maxWatchedDirectories else { break }
                 directories.append(book)
                 if let chapters = try? fm.contentsOfDirectory(
                     at: book,
@@ -66,7 +68,12 @@ public final class NotesDirectoryWatcher: @unchecked Sendable {
                     options: [.skipsHiddenFiles]
                 ) {
                     for ch in chapters where (try? ch.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                        guard directories.count < maxWatchedDirectories else { break }
                         directories.append(ch)
+                        let assetsURL = ch.appendingPathComponent(NotesLibraryStore.assetsFolderName, isDirectory: true)
+                        if directories.count < maxWatchedDirectories, fm.fileExists(atPath: assetsURL.path) {
+                            directories.append(assetsURL)
+                        }
                     }
                 }
             }
@@ -90,16 +97,23 @@ public final class NotesDirectoryWatcher: @unchecked Sendable {
             newSources.append(src)
         }
 
-        let oldSources = lock.withLock { () -> [DispatchSourceFileSystemObject] in
+        let (oldSources, shouldResume) = lock.withLock { () -> ([DispatchSourceFileSystemObject], Bool) in
             let prev = sources
-            sources = isRunning ? newSources : []
-            return prev
+            if isRunning {
+                sources = newSources
+                return (prev, true)
+            } else {
+                sources = []
+                return (prev, false)
+            }
         }
         for old in oldSources { old.cancel() }
-        if lock.withLock({ isRunning }) {
-            for src in newSources { src.resume() }
-        } else {
-            for src in newSources { src.cancel() }
+        // Always resume a newly created DispatchSource before cancelling to avoid libdispatch traps.
+        for src in newSources {
+            src.resume()
+            if !shouldResume {
+                src.cancel()
+            }
         }
     }
 

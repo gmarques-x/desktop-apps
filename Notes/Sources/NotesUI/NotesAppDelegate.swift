@@ -119,18 +119,63 @@ public final class NotesAppDelegate: NSObject, NSApplicationDelegate {
         viewMenu.items = [sidebar, focus, maxDiag, .separator(), zoomIn, zoomOut, zoomReset]
         viewMenuItem.submenu = viewMenu
 
-        DotfilesMainMenu.install(
+        let menu = DotfilesMainMenu.build(
             appName: "Notes",
             leadingMenus: [fileMenuItem],
             editTrailingItems: [findItem, quickOpen],
             trailingMenus: [formatMenuItem, viewMenuItem]
         )
+        // Route Undo / Redo through NotesAppDelegate so diagram and page undo stacks work consistently.
+        if let editMenu = menu.items.first(where: { $0.submenu?.title == "Edit" })?.submenu {
+            for item in editMenu.items {
+                if item.title == "Undo" {
+                    item.action = #selector(handleUndo)
+                    item.target = self
+                } else if item.title == "Redo" {
+                    item.action = #selector(handleRedo)
+                    item.target = self
+                }
+            }
+        }
+        NSApp.mainMenu = menu
+        if let windowMenu = menu.items.last?.submenu {
+            NSApp.windowsMenu = windowMenu
+        }
+    }
+
+    @objc private func handleUndo() {
+        guard let store else { return }
+        if case .maximizedDiagram = store.activeMode {
+            store.activeDiagramUndoAction?()
+        } else if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, !(textView is BlockNSTextView), textView.allowsUndo {
+            textView.undoManager?.undo()
+        } else if case .page = store.activeMode {
+            store.undoActivePage()
+        }
+    }
+
+    @objc private func handleRedo() {
+        guard let store else { return }
+        if case .maximizedDiagram = store.activeMode {
+            store.activeDiagramRedoAction?()
+        } else if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, !(textView is BlockNSTextView), textView.allowsUndo {
+            textView.undoManager?.redo()
+        } else if case .page = store.activeMode {
+            store.redoActivePage()
+        }
     }
 
     @objc private func handleNewPage() { store?.createPageInActiveContext() }
     @objc private func handleNewBook() { store?.promptNewBook() }
     @objc private func handleNewDiagram() { store?.createDiagramInActiveContext() }
-    @objc private func handleSave() { store?.saveActivePageImmediately() }
+    @objc private func handleSave() {
+        guard let store else { return }
+        if case .maximizedDiagram = store.activeMode {
+            store.activeDiagramSaveAction?()
+        } else {
+            store.saveActivePageImmediately()
+        }
+    }
     @objc private func handleExportSVG() { store?.activeDiagramExportSVGAction?() }
     @objc private func handleReveal() {
         if let url = store?.selectedEntry?.url {

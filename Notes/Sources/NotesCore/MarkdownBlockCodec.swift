@@ -482,12 +482,43 @@ public enum MarkdownBlockCodec {
 
     // MARK: - Diagram Link Helpers
 
+    public static func isSafeAssetRelativePath(_ path: String) -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("/"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("\0") else {
+            return false
+        }
+        let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts[0] == "assets" else {
+            return false
+        }
+        let file = String(parts[1])
+        guard !file.isEmpty,
+              file != ".",
+              file != "..",
+              !file.hasPrefix("."),
+              file.lowercased().hasSuffix(".diagram.json") else {
+            return false
+        }
+        return true
+    }
+
     public static func referencedDiagramRelativePaths(in markdown: String) -> [String] {
         var results: [String] = []
         var seen: Set<String> = []
+        var inFence = false
         let lines = markdown.components(separatedBy: .newlines)
         for line in lines {
-            if let diagram = parseDiagramLine(line.trimmingCharacters(in: .whitespaces)),
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inFence.toggle()
+                continue
+            }
+            if inFence { continue }
+            if let diagram = parseDiagramLine(trimmed),
                !seen.contains(diagram.path) {
                 seen.insert(diagram.path)
                 results.append(diagram.path)
@@ -497,9 +528,16 @@ public enum MarkdownBlockCodec {
     }
 
     public static func rewritingDiagramLink(in markdown: String, from oldPath: String, to newPath: String) -> String {
-        let lines = markdown.components(separatedBy: "\n")
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var inFence = false
         return lines.map { line in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inFence.toggle()
+                return line
+            }
+            if inFence { return line }
             guard let diagram = parseDiagramLine(trimmed), diagram.path == oldPath else {
                 return line
             }
@@ -528,7 +566,7 @@ public enum MarkdownBlockCodec {
         let title = String(trimmed[titleStart..<midRange.lowerBound])
         let pathEnd = trimmed.index(before: trimmed.endIndex)
         let path = String(trimmed[midRange.upperBound..<pathEnd])
-        guard path.lowercased().hasSuffix(".diagram.json"), !path.isEmpty else {
+        guard isSafeAssetRelativePath(path) else {
             return nil
         }
         return (title, path)

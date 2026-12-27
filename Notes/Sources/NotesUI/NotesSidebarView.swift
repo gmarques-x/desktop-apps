@@ -216,27 +216,33 @@ private struct BookSectionRow: View {
 
     private func handleDrop(providers: [NSItemProvider], targetBook: NotesBookEntry) -> Bool {
         guard let dragged = store.draggingURL else { return false }
-        defer { store.draggingURL = nil }
+        let pathToMatch = dragged.path
+        store.draggingURL = nil
 
-        // Reorder book within root
-        if store.books.contains(where: { $0.url == dragged }) && dragged != targetBook.url {
-            var order = store.books.map { $0.url.lastPathComponent }
-            let draggedName = dragged.lastPathComponent
-            let targetName = targetBook.url.lastPathComponent
-            order.removeAll { $0 == draggedName }
-            if let idx = order.firstIndex(of: targetName) {
-                order.insert(draggedName, at: idx)
-                store.reorderEntries(in: store.library.rootURL, orderedFileNames: order)
+        guard let provider = providers.first else { return false }
+        let isBook = store.books.contains(where: { $0.url == dragged })
+        let isChapter = store.books.flatMap(\.chapters).contains(where: { $0.url == dragged })
+        guard (isBook && dragged != targetBook.url) || isChapter else { return false }
+
+        provider.loadObject(ofClass: NSString.self) { [weak store] reading, _ in
+            guard let text = reading as? String, text == pathToMatch else { return }
+            Task { @MainActor in
+                guard let store else { return }
+                if isBook {
+                    var order = store.books.map { $0.url.lastPathComponent }
+                    let draggedName = dragged.lastPathComponent
+                    let targetName = targetBook.url.lastPathComponent
+                    order.removeAll { $0 == draggedName }
+                    if let idx = order.firstIndex(of: targetName) {
+                        order.insert(draggedName, at: idx)
+                        store.reorderEntries(in: store.library.rootURL, orderedFileNames: order)
+                    }
+                } else if isChapter {
+                    store.moveEntry(url: dragged, toParent: targetBook.url)
+                }
             }
-            return true
         }
-
-        // Move chapter into this book
-        if store.books.flatMap(\.chapters).contains(where: { $0.url == dragged }) {
-            store.moveEntry(url: dragged, toParent: targetBook.url)
-            return true
-        }
-        return false
+        return true
     }
 }
 
@@ -301,8 +307,8 @@ private struct ChapterSectionRow: View {
                 store.draggingURL = chapter.url
                 return NSItemProvider(object: chapter.url.path as NSString)
             }
-            .onDrop(of: [.plainText], isTargeted: nil) { _ in
-                handleDrop()
+            .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                handleDrop(providers: providers)
             }
             .contextMenu {
                 Button("New Page") { store.promptNewPage(in: chapter.url) }
@@ -328,30 +334,34 @@ private struct ChapterSectionRow: View {
         }
     }
 
-    private func handleDrop() -> Bool {
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
         guard let dragged = store.draggingURL else { return false }
-        defer { store.draggingURL = nil }
+        let pathToMatch = dragged.path
+        store.draggingURL = nil
 
-        // Reorder chapter inside same book
-        if book.chapters.contains(where: { $0.url == dragged }) && dragged != chapter.url {
-            var order = book.chapters.map { $0.url.lastPathComponent }
-            let dName = dragged.lastPathComponent
-            let tName = chapter.url.lastPathComponent
-            order.removeAll { $0 == dName }
-            if let idx = order.firstIndex(of: tName) {
-                order.insert(dName, at: idx)
-                store.reorderEntries(in: book.url, orderedFileNames: order)
+        let isSameBookChapter = book.chapters.contains(where: { $0.url == dragged }) && dragged != chapter.url
+        let isItem = store.books.flatMap { $0.chapters.flatMap(\.items) }.contains(where: { $0.url == dragged })
+        guard isSameBookChapter || isItem, let provider = providers.first else { return false }
+
+        provider.loadObject(ofClass: NSString.self) { [weak store] reading, _ in
+            guard let text = reading as? String, text == pathToMatch else { return }
+            Task { @MainActor in
+                guard let store else { return }
+                if isSameBookChapter {
+                    var order = book.chapters.map { $0.url.lastPathComponent }
+                    let dName = dragged.lastPathComponent
+                    let tName = chapter.url.lastPathComponent
+                    order.removeAll { $0 == dName }
+                    if let idx = order.firstIndex(of: tName) {
+                        order.insert(dName, at: idx)
+                        store.reorderEntries(in: book.url, orderedFileNames: order)
+                    }
+                } else if isItem {
+                    store.moveEntry(url: dragged, toParent: chapter.url)
+                }
             }
-            return true
         }
-
-        // Move page/diagram into this chapter
-        let allItems = store.books.flatMap { $0.chapters.flatMap(\.items) }
-        if allItems.contains(where: { $0.url == dragged }) {
-            store.moveEntry(url: dragged, toParent: chapter.url)
-            return true
-        }
-        return false
+        return true
     }
 }
 
@@ -403,8 +413,8 @@ private struct PageLeafRow: View {
             store.draggingURL = item.url
             return NSItemProvider(object: item.url.path as NSString)
         }
-        .onDrop(of: [.plainText], isTargeted: nil) { _ in
-            handleDrop()
+        .onDrop(of: [.plainText], isTargeted: nil) { providers in
+            handleDrop(providers: providers)
         }
         .contextMenu {
             let kind: NotesEntryKind = item.isStandaloneDiagram ? .standaloneDiagram : .page
@@ -422,24 +432,35 @@ private struct PageLeafRow: View {
         }
     }
 
-    private func handleDrop() -> Bool {
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
         guard let dragged = store.draggingURL else { return false }
-        defer { store.draggingURL = nil }
+        let pathToMatch = dragged.path
+        store.draggingURL = nil
         guard dragged != item.url else { return false }
 
-        if chapter.items.contains(where: { $0.url == dragged }) {
-            var order = chapter.items.map { $0.url.lastPathComponent }
-            let dName = dragged.lastPathComponent
-            let tName = item.url.lastPathComponent
-            order.removeAll { $0 == dName }
-            if let idx = order.firstIndex(of: tName) {
-                order.insert(dName, at: idx)
-                store.reorderEntries(in: chapter.url, orderedFileNames: order)
+        // Only allow page/standalone-diagram drops onto a page leaf; never Books or Chapters.
+        let isSameChapterItem = chapter.items.contains(where: { $0.url == dragged })
+        let isAnyItem = store.books.flatMap { $0.chapters.flatMap(\.items) }.contains(where: { $0.url == dragged })
+        guard isSameChapterItem || isAnyItem, let provider = providers.first else { return false }
+
+        provider.loadObject(ofClass: NSString.self) { [weak store] reading, _ in
+            guard let text = reading as? String, text == pathToMatch else { return }
+            Task { @MainActor in
+                guard let store else { return }
+                if isSameChapterItem {
+                    var order = chapter.items.map { $0.url.lastPathComponent }
+                    let dName = dragged.lastPathComponent
+                    let tName = item.url.lastPathComponent
+                    order.removeAll { $0 == dName }
+                    if let idx = order.firstIndex(of: tName) {
+                        order.insert(dName, at: idx)
+                        store.reorderEntries(in: chapter.url, orderedFileNames: order)
+                    }
+                } else if isAnyItem {
+                    store.moveEntry(url: dragged, toParent: chapter.url)
+                }
             }
-            return true
-        } else {
-            store.moveEntry(url: dragged, toParent: chapter.url)
-            return true
         }
+        return true
     }
 }

@@ -9,6 +9,9 @@ public struct BlockRowView: View {
     public let pageURL: URL
     public let isFocused: Bool
     public let isMultiSelected: Bool
+    public let isFindMatch: Bool
+    public let isActiveFindMatch: Bool
+    public let store: NotesWorkspaceStore?
     public let theme: NotesThemePalette
     public let onFocus: (_ shiftHeld: Bool) -> Void
     public let onUpdate: (MarkdownBlockKind, _ coalesceKey: String?) -> Void
@@ -42,6 +45,9 @@ public struct BlockRowView: View {
         pageURL: URL,
         isFocused: Bool,
         isMultiSelected: Bool,
+        isFindMatch: Bool = false,
+        isActiveFindMatch: Bool = false,
+        store: NotesWorkspaceStore? = nil,
         theme: NotesThemePalette,
         onFocus: @escaping (Bool) -> Void,
         onUpdate: @escaping (MarkdownBlockKind, String?) -> Void,
@@ -71,6 +77,9 @@ public struct BlockRowView: View {
         self.pageURL = pageURL
         self.isFocused = isFocused
         self.isMultiSelected = isMultiSelected
+        self.isFindMatch = isFindMatch
+        self.isActiveFindMatch = isActiveFindMatch
+        self.store = store
         self.theme = theme
         self.onFocus = onFocus
         self.onUpdate = onUpdate
@@ -157,7 +166,19 @@ public struct BlockRowView: View {
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                .fill(isMultiSelected ? theme.selectionBgColor.opacity(0.65) : .clear)
+                .fill(
+                    isMultiSelected
+                        ? theme.selectionBgColor.opacity(0.65)
+                        : (isActiveFindMatch
+                            ? theme.statusForegroundColor(for: .yellow).opacity(theme.isDark ? 0.24 : 0.30)
+                            : (isFindMatch
+                                ? theme.statusForegroundColor(for: .yellow).opacity(theme.isDark ? 0.12 : 0.16)
+                                : .clear))
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                .strokeBorder(isActiveFindMatch ? theme.statusForegroundColor(for: .yellow) : .clear, lineWidth: 1)
         )
         .onHover { hoverModel.isHovered = $0 }
         .onDrop(of: [.plainText], isTargeted: nil) { _ in
@@ -356,15 +377,24 @@ public struct BlockRowView: View {
                 .padding(.vertical, 10)
 
         case let .diagram(title, relativePath):
-            let diagramURL = pageURL.deletingLastPathComponent().appendingPathComponent(relativePath)
-            DiagramInlineCardView(
-                fileURL: diagramURL,
-                title: title.isEmpty ? "Diagram" : title,
-                theme: theme,
-                onMaximize: {
-                    onMaximizeDiagram(diagramURL, title.isEmpty ? "Diagram" : title)
-                }
-            )
+            let chapterURL = pageURL.deletingLastPathComponent()
+            if let diagramURL = NotesLibraryStore.validatedInlineAssetURL(relativePath: relativePath, inChapter: chapterURL) {
+                DiagramInlineCardView(
+                    fileURL: diagramURL,
+                    title: title.isEmpty ? "Diagram" : title,
+                    theme: theme,
+                    store: store,
+                    onMaximize: {
+                        onMaximizeDiagram(diagramURL, title.isEmpty ? "Diagram" : title)
+                    }
+                )
+                .id(diagramURL)
+            } else {
+                Text("Invalid diagram path: \(relativePath)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                    .padding(10)
+            }
 
         case let .rawMarkdown(raw):
             VStack(alignment: .leading, spacing: 6) {

@@ -142,7 +142,7 @@ public struct NotesRootView: View {
                 fileURL: url,
                 title: title,
                 returnToPageURL: returnURL,
-                theme: theme
+                themeMonitor: themeMonitor
             )
             .id(url)
         }

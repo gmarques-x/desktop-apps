@@ -80,7 +80,9 @@ public final class DiagramEditorController {
     public let fileURL: URL
     public var document: DiagramDocument
     public var loadError: String?
+    public var saveError: String?
     public var isMissingFile: Bool = false
+    @ObservationIgnored public var onError: ((String) -> Void)?
 
     public var selectedNodeIDs: Set<String> = []
     public var selectedEdgeID: String?
@@ -142,9 +144,11 @@ public final class DiagramEditorController {
             document = fresh
             undoStack.reset(to: fresh)
             loadError = nil
+            saveError = nil
             isMissingFile = false
         } catch {
             loadError = error.localizedDescription
+            onError?(error.localizedDescription)
         }
     }
 
@@ -379,9 +383,15 @@ public final class DiagramEditorController {
         scheduleSave()
     }
 
-    public func fitToContent(viewportSize: CGSize) {
+    public func fitToContent(viewportSize: CGSize, persist: Bool = true) {
         guard !document.nodes.isEmpty || !document.edges.isEmpty else {
-            resetZoom()
+            if persist {
+                resetZoom()
+            } else {
+                document.canvas.zoom = 1.0
+                document.canvas.panX = 0
+                document.canvas.panY = 0
+            }
             return
         }
         let bounds = DiagramGeometry.contentBounds(of: document)
@@ -393,7 +403,7 @@ public final class DiagramEditorController {
         document.canvas.zoom = zoom
         document.canvas.panX = vw * 0.5 - Double(bounds.midX) * zoom
         document.canvas.panY = vh * 0.5 - Double(bounds.midY) * zoom
-        scheduleSave()
+        if persist { scheduleSave() }
     }
 
     // MARK: - Undo / Redo & Persistence
@@ -435,11 +445,24 @@ public final class DiagramEditorController {
         }
     }
 
+    public func flushPendingEdits() {
+        if editingNodeID != nil || editingEdgeID != nil {
+            commitTextEdit()
+        }
+        saveImmediately()
+    }
+
     public func saveImmediately() {
         saveTask?.cancel()
         saveTask = nil
         guard loadError == nil else { return }
-        try? document.save(to: fileURL)
+        do {
+            try document.save(to: fileURL)
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+            onError?(error.localizedDescription)
+        }
     }
 
     public func exportSVG(palette: NotesThemePalette) {
@@ -448,6 +471,12 @@ public final class DiagramEditorController {
         panel.nameFieldStringValue = "\(NotesLibraryStore.slugify(document.title)).svg"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let svg = DiagramSVGExporter.exportSVG(document: document, palette: palette)
-        try? Data(svg.utf8).write(to: url, options: .atomic)
+        do {
+            try Data(svg.utf8).write(to: url, options: .atomic)
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+            onError?(error.localizedDescription)
+        }
     }
 }

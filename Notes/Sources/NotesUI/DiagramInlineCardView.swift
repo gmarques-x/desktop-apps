@@ -7,6 +7,7 @@ public struct DiagramInlineCardView: View {
     let title: String
     let theme: NotesThemePalette
     let onMaximize: () -> Void
+    let store: NotesWorkspaceStore?
 
     @StateObject private var holder: DiagramControllerHolder
     @StateObject private var hoverModel = DotfilesHoverModel()
@@ -15,11 +16,13 @@ public struct DiagramInlineCardView: View {
         fileURL: URL,
         title: String,
         theme: NotesThemePalette,
+        store: NotesWorkspaceStore? = nil,
         onMaximize: @escaping () -> Void
     ) {
         self.fileURL = fileURL
         self.title = title
         self.theme = theme
+        self.store = store
         self.onMaximize = onMaximize
         _holder = StateObject(wrappedValue: DiagramControllerHolder(fileURL: fileURL, title: title))
     }
@@ -58,7 +61,7 @@ public struct DiagramInlineCardView: View {
                     surface: .bg1,
                     theme: theme,
                     action: {
-                        controller.saveImmediately()
+                        controller.flushPendingEdits()
                         onMaximize()
                     }
                 )
@@ -110,7 +113,14 @@ public struct DiagramInlineCardView: View {
                     .gesture(
                         DragGesture(minimumDistance: 1)
                             .onChanged { value in
-                                controller.cardHeight = max(220, min(640, controller.cardHeight + value.translation.height))
+                                if holder.resizeStartHeight == nil {
+                                    holder.resizeStartHeight = controller.cardHeight
+                                }
+                                let base = holder.resizeStartHeight ?? controller.cardHeight
+                                controller.cardHeight = max(220, min(640, base + value.translation.height))
+                            }
+                            .onEnded { _ in
+                                holder.resizeStartHeight = nil
                             }
                     )
             }
@@ -125,7 +135,22 @@ public struct DiagramInlineCardView: View {
                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
         )
         .onHover { hoverModel.isHovered = $0 }
-        .onDisappear { controller.saveImmediately() }
+        .onAppear {
+            if let store {
+                let ctrl = controller
+                ctrl.onError = { [weak store] msg in store?.alertErrorMessage = msg }
+                holder.flushToken = store.registerFlushHandler { [weak ctrl] in
+                    ctrl?.flushPendingEdits()
+                }
+            }
+        }
+        .onDisappear {
+            controller.flushPendingEdits()
+            if let token = holder.flushToken {
+                store?.unregisterFlushHandler(token)
+                holder.flushToken = nil
+            }
+        }
     }
 
     private func quickTool(_ tool: DiagramTool) -> some View {
@@ -146,6 +171,8 @@ public struct DiagramInlineCardView: View {
 @MainActor
 private final class DiagramControllerHolder: ObservableObject {
     let controller: DiagramEditorController
+    var resizeStartHeight: CGFloat?
+    var flushToken: UUID?
 
     init(fileURL: URL, title: String) {
         self.controller = DiagramEditorController(fileURL: fileURL, fallbackTitle: title)

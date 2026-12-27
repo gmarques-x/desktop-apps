@@ -11,13 +11,20 @@ public enum DiagramSVGExporter {
 
         var lines: [String] = []
         lines.append(#"<svg xmlns="http://www.w3.org/2000/svg" width="\#(w)" height="\#(h)" viewBox="0 0 \#(w) \#(h)">"#)
+        let usedColors = Array(Set(document.edges.map(\.strokeColor))).sorted { $0.rawValue < $1.rawValue }
         lines.append("  <defs>")
-        lines.append(#"    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">"#)
-        lines.append(#"      <path d="M0,0 L0,6 L9,3 z" fill="\#(theme.muted)" />"#)
-        lines.append("    </marker>")
-        lines.append(#"    <marker id="dot" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">"#)
-        lines.append(#"      <circle cx="4" cy="4" r="3" fill="\#(theme.muted)" />"#)
-        lines.append("    </marker>")
+        for color in usedColors {
+            let hex = theme.strokeHex(for: color)
+            lines.append(#"    <marker id="arrow-\#(color.rawValue)" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto-start-reverse" markerUnits="strokeWidth">"#)
+            lines.append(#"      <path d="M0,0 L0,6 L9,3 z" fill="\#(hex)" />"#)
+            lines.append("    </marker>")
+            lines.append(#"    <marker id="openArrow-\#(color.rawValue)" markerWidth="10" markerHeight="10" refX="8" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">"#)
+            lines.append(#"      <path d="M1,0.5 L8,3.5 L1,6.5" fill="none" stroke="\#(hex)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />"#)
+            lines.append("    </marker>")
+            lines.append(#"    <marker id="dot-\#(color.rawValue)" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">"#)
+            lines.append(#"      <circle cx="4" cy="4" r="3" fill="\#(hex)" />"#)
+            lines.append("    </marker>")
+        }
         lines.append("  </defs>")
         lines.append(#"  <rect width="100%" height="100%" fill="\#(theme.background)" />"#)
 
@@ -40,8 +47,8 @@ public enum DiagramSVGExporter {
             }
             let stroke = theme.strokeHex(for: edge.strokeColor)
             let dash = edge.dashed ? #" stroke-dasharray="6 4""# : ""
-            let markerStart = markerAttr(name: "marker-start", head: edge.startArrow)
-            let markerEnd = markerAttr(name: "marker-end", head: edge.endArrow)
+            let markerStart = markerAttr(name: "marker-start", head: edge.startArrow, color: edge.strokeColor)
+            let markerEnd = markerAttr(name: "marker-end", head: edge.endArrow, color: edge.strokeColor)
             lines.append(#"  <path d="\#(d)" fill="none" stroke="\#(stroke)" stroke-width="\#(fmt(edge.strokeWidth))"\#(dash)\#(markerStart)\#(markerEnd) />"#)
             if !edge.label.isEmpty, let mid = DiagramGeometry.edgeMidpoint(for: edge, in: document.nodes) {
                 lines.append(#"  <text x="\#(fmt(mid.x - ox))" y="\#(fmt(mid.y - oy - 6))" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="\#(theme.foreground)">\#(escapeXML(edge.label))</text>"#)
@@ -77,11 +84,12 @@ public enum DiagramSVGExporter {
         return lines.joined(separator: "\n")
     }
 
-    private static func markerAttr(name: String, head: DiagramArrowHead) -> String {
+    private static func markerAttr(name: String, head: DiagramArrowHead, color: NotesDiagramColor) -> String {
         switch head {
         case .none: return ""
-        case .arrow, .openArrow: return #" \#(name)="url(#arrow)""#
-        case .dot: return #" \#(name)="url(#dot)""#
+        case .arrow: return #" \#(name)="url(#arrow-\#(color.rawValue))""#
+        case .openArrow: return #" \#(name)="url(#openArrow-\#(color.rawValue))""#
+        case .dot: return #" \#(name)="url(#dot-\#(color.rawValue))""#
         }
     }
 

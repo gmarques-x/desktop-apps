@@ -97,12 +97,14 @@ public final class NotesWorkspaceStore {
     // Optional hooks wired by Task 6/7 views & menu commands
     @ObservationIgnored public var activeDiagramUndoAction: (() -> Void)?
     @ObservationIgnored public var activeDiagramRedoAction: (() -> Void)?
+    @ObservationIgnored public var activeDiagramSaveAction: (() -> Void)?
     @ObservationIgnored public var activeDiagramZoomInAction: (() -> Void)?
     @ObservationIgnored public var activeDiagramZoomOutAction: (() -> Void)?
     @ObservationIgnored public var activeDiagramZoomResetAction: (() -> Void)?
     @ObservationIgnored public var activeDiagramExportSVGAction: (() -> Void)?
     @ObservationIgnored public var activePageFormatAction: ((InlineStyle) -> Void)?
     @ObservationIgnored public var activePageLinkAction: (() -> Void)?
+    @ObservationIgnored public var activePageCommitTitleAction: (() -> Void)?
     @ObservationIgnored public var activeDiagramMaximizeRequest: (() -> Void)?
 
     @ObservationIgnored public private(set) var activePageUndoStack: PageUndoStack?
@@ -113,6 +115,18 @@ public final class NotesWorkspaceStore {
     @ObservationIgnored private var watcher: NotesDirectoryWatcher?
     @ObservationIgnored private let enableWatcher: Bool
     @ObservationIgnored private var persistedCollapsed: Set<String> = []
+    @ObservationIgnored private var hasLoadedExpansionState: Bool = false
+    @ObservationIgnored private var flushHandlers: [UUID: () -> Void] = [:]
+
+    public func registerFlushHandler(_ handler: @escaping () -> Void) -> UUID {
+        let token = UUID()
+        flushHandlers[token] = handler
+        return token
+    }
+
+    public func unregisterFlushHandler(_ token: UUID) {
+        flushHandlers.removeValue(forKey: token)
+    }
 
     public init(
         library: NotesLibraryStore = NotesLibraryStore(),
@@ -191,9 +205,10 @@ public final class NotesWorkspaceStore {
             let knownBookURLs = Set(loaded.map(\.url))
             let knownChapterURLs = Set(loaded.flatMap { $0.chapters.map(\.url) })
 
-            if expandedBookURLs.isEmpty && expandedChapterURLs.isEmpty {
+            if !hasLoadedExpansionState {
                 expandedBookURLs = knownBookURLs.filter { !persistedCollapsed.contains($0.path) }
                 expandedChapterURLs = knownChapterURLs.filter { !persistedCollapsed.contains($0.path) }
+                hasLoadedExpansionState = true
             } else {
                 expandedBookURLs = expandedBookURLs.intersection(knownBookURLs)
                 expandedChapterURLs = expandedChapterURLs.intersection(knownChapterURLs)
@@ -376,6 +391,7 @@ public final class NotesWorkspaceStore {
 
     private func scheduleAutosave() {
         autosaveTask?.cancel()
+        guard !externalConflictDetected else { return }
         autosaveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
@@ -386,6 +402,7 @@ public final class NotesWorkspaceStore {
     public func saveActivePageImmediately() {
         autosaveTask?.cancel()
         autosaveTask = nil
+        guard !externalConflictDetected else { return }
         guard isPageDirty,
               let entry = selectedEntry,
               !entry.isStandaloneDiagram,
@@ -402,7 +419,12 @@ public final class NotesWorkspaceStore {
     }
 
     public func flushPendingSaves() {
-        if isPageDirty {
+        activePageCommitTitleAction?()
+        for handler in flushHandlers.values {
+            handler()
+        }
+        activeDiagramSaveAction?()
+        if isPageDirty && !externalConflictDetected {
             saveActivePageImmediately()
         }
     }
@@ -613,6 +635,7 @@ public final class NotesWorkspaceStore {
             let wasSelected = selectedEntry?.url == url
             let wasChildOfRenamed = (kind == .book || kind == .chapter)
                 && (oldSelectedPath?.hasPrefix(url.path + "/") ?? false)
+            let prevMaximized = activeMode
             reloadLibrary()
             if wasSelected, let updated = findEntry(byURLPath: newURL.path) {
                 selectedEntry = updated
@@ -625,7 +648,7 @@ public final class NotesWorkspaceStore {
                     }
                     activeMode = .page
                     lastSavedDiskText = try? String(contentsOf: updated.url, encoding: .utf8)
-                } else if case let .maximizedDiagram(_, _, returnURL) = activeMode {
+                } else if case let .maximizedDiagram(_, _, returnURL) = prevMaximized {
                     activeMode = .maximizedDiagram(url: updated.url, title: updated.title, returnToPageURL: returnURL)
                 }
             } else if wasChildOfRenamed, let oldSelectedPath {
@@ -640,6 +663,21 @@ public final class NotesWorkspaceStore {
                         activeMode = .page
                         lastSavedDiskText = try? String(contentsOf: updated.url, encoding: .utf8)
                     }
+                }
+            }
+
+            if (kind == .book || kind == .chapter), case let .maximizedDiagram(diagURL, diagTitle, retURL) = prevMaximized {
+                let prefix = url.path + "/"
+                let mappedDiag = diagURL.path.hasPrefix(prefix)
+                    ? URL(fileURLWithPath: newURL.path + String(diagURL.path.dropFirst(url.path.count)))
+                    : diagURL
+                let mappedRet = retURL.map { r -> URL in
+                    r.path.hasPrefix(prefix)
+                        ? URL(fileURLWithPath: newURL.path + String(r.path.dropFirst(url.path.count)))
+                        : r
+                }
+                if mappedDiag != diagURL || mappedRet != retURL {
+                    activeMode = .maximizedDiagram(url: mappedDiag, title: diagTitle, returnToPageURL: mappedRet)
                 }
             }
             savePersistedState()

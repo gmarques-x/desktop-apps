@@ -135,7 +135,7 @@ public struct DiagramCanvasView: View {
             .clipped()
             .onAppear {
                 if !allowsScrollWheelPan && !controller.document.nodes.isEmpty && controller.document.canvas.panX == 0 && controller.document.canvas.panY == 0 {
-                    controller.fitToContent(viewportSize: geo.size)
+                    controller.fitToContent(viewportSize: geo.size, persist: false)
                 }
             }
         }
@@ -178,6 +178,7 @@ public struct DiagramCanvasView: View {
                 // Shape placement drag
                 if let kind = controller.activeTool.nodeKind {
                     if gestureModel.creatingNodeID == nil {
+                        gestureModel.snapshotBeforeDrag = controller.document
                         let node = controller.addNode(kind: kind, at: startW)
                         gestureModel.creatingNodeID = node.id
                     }
@@ -269,9 +270,14 @@ public struct DiagramCanvasView: View {
                 }
 
                 if gestureModel.creatingNodeID != nil {
+                    if let snap = gestureModel.snapshotBeforeDrag {
+                        controller.finalizeNodeMove(snapshotBeforeDrag: snap)
+                    } else {
+                        controller.scheduleSave()
+                    }
                     gestureModel.creatingNodeID = nil
                     controller.activeTool = .select
-                    controller.scheduleSave()
+                    gestureModel.reset()
                     return
                 }
 

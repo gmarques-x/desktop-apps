@@ -354,6 +354,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         nsView.placeholderText = placeholder
         nsView.placeholderColor = theme.nsFgSubtleColor
         nsView.insertionPointColor = theme.nsAccentForegroundColor
+        nsView.typingAttributes = defaultTypingAttributes()
 
         if !context.coordinator.isUpdatingFromUser {
             let currentSpans = PageEditorPrefixHelper.spans(from: nsView.attributedString())

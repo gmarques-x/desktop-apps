@@ -20,8 +20,18 @@ public final class PageEditorViewModel {
     public var linkPromptURL: String = ""
     public var linkTargetBlockID: UUID?
     public var linkTargetRange: NSRange = NSRange(location: 0, length: 0)
+    public var findMatchIndex: Int = 0
 
     public init() {}
+
+    public static func matchingBlockIDs(in document: MarkdownDocument, query: String) -> [UUID] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return document.blocks.compactMap { block in
+            let text = block.kind.plainText
+            return text.localizedCaseInsensitiveContains(trimmed) ? block.id : nil
+        }
+    }
 
     public func syncPage(url: URL, title: String) {
         if lastPageURL != url {
@@ -80,21 +90,48 @@ public struct PageEditorView: View {
             }
 
             if store.pageFindVisible {
+                let findMatches = PageEditorViewModel.matchingBlockIDs(in: doc, query: store.pageFindQuery)
                 HStack(spacing: 8) {
                     DotfilesSearchContainer(
                         text: Binding(
                             get: { store.pageFindQuery },
-                            set: { store.pageFindQuery = $0 }
+                            set: {
+                                store.pageFindQuery = $0
+                                vm.findMatchIndex = 0
+                            }
                         ),
                         placeholder: "Find in page",
                         theme: theme,
                         focusTrigger: store.pageFindFocusTrigger,
+                        onSubmit: {
+                            if !findMatches.isEmpty {
+                                vm.findMatchIndex = (vm.findMatchIndex + 1) % findMatches.count
+                            }
+                        },
                         onCancel: {
                             store.pageFindVisible = false
                             store.pageFindQuery = ""
+                            vm.findMatchIndex = 0
                         }
                     )
                     .frame(maxWidth: 280)
+
+                    if !store.pageFindQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(findMatches.isEmpty ? "No matches" : "\(min(vm.findMatchIndex + 1, findMatches.count)) of \(findMatches.count)")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.fgMutedColor)
+                        DotfilesIconButton(systemName: "chevron.up", tooltip: "Previous Match", size: .inline, iconSize: 10, surface: .bg1, theme: theme) {
+                            guard !findMatches.isEmpty else { return }
+                            vm.findMatchIndex = (vm.findMatchIndex - 1 + findMatches.count) % findMatches.count
+                        }
+                        .disabled(findMatches.isEmpty)
+                        DotfilesIconButton(systemName: "chevron.down", tooltip: "Next Match", size: .inline, iconSize: 10, surface: .bg1, theme: theme) {
+                            guard !findMatches.isEmpty else { return }
+                            vm.findMatchIndex = (vm.findMatchIndex + 1) % findMatches.count
+                        }
+                        .disabled(findMatches.isEmpty)
+                    }
+
                     Spacer()
                     DotfilesIconButton(
                         systemName: "xmark",
@@ -105,6 +142,7 @@ public struct PageEditorView: View {
                     ) {
                         store.pageFindVisible = false
                         store.pageFindQuery = ""
+                        vm.findMatchIndex = 0
                     }
                 }
                 .padding(.horizontal, 16)
@@ -142,21 +180,28 @@ public struct PageEditorView: View {
             }
 
             ZStack(alignment: .top) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        // Editable Page Header Title (synced to filename)
-                        TextField("Untitled", text: Binding(
-                            get: { vm.titleDraft },
-                            set: { vm.titleDraft = $0 }
-                        ))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(theme.fgOnBgColor)
-                        .padding(.leading, 40)
-                        .padding(.bottom, 10)
-                        .onSubmit {
-                            commitTitleRename()
-                        }
+                let findMatches = store.pageFindVisible ? PageEditorViewModel.matchingBlockIDs(in: doc, query: store.pageFindQuery) : []
+                let findMatchSet = Set(findMatches)
+                let activeFindBlockID = findMatches.isEmpty ? nil : findMatches[min(vm.findMatchIndex, findMatches.count - 1)]
+
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            // Editable Page Header Title (synced to filename)
+                            TextField("Untitled", text: Binding(
+                                get: { vm.titleDraft },
+                                set: { vm.titleDraft = $0 }
+                            ), onEditingChanged: { editing in
+                                if !editing { commitTitleRename() }
+                            })
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(theme.fgOnBgColor)
+                            .padding(.leading, 40)
+                            .padding(.bottom, 10)
+                            .onSubmit {
+                                commitTitleRename()
+                            }
 
                         DotfilesDivider(theme: theme, subtle: true)
                             .padding(.leading, 40)
@@ -180,6 +225,9 @@ public struct PageEditorView: View {
                                     pageURL: pageURL,
                                     isFocused: vm.focusedBlockID == block.id,
                                     isMultiSelected: vm.selectedBlockIDs.contains(block.id),
+                                    isFindMatch: findMatchSet.contains(block.id),
+                                    isActiveFindMatch: activeFindBlockID == block.id,
+                                    store: store,
                                     theme: theme,
                                     onFocus: { shift in
                                         if shift {
@@ -297,6 +345,7 @@ public struct PageEditorView: View {
                                     .padding(.leading, 40)
                                 }
                             }
+                            .id(block.id)
                         }
 
                         // Clickable trailing blank area to append a new paragraph seamlessly
@@ -312,6 +361,14 @@ public struct PageEditorView: View {
                     .padding(.top, 36)
                     .padding(.bottom, 60)
                     .frame(maxWidth: .infinity)
+                    }
+                    .onChange(of: activeFindBlockID) { _, matchID in
+                        if let matchID {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                scrollProxy.scrollTo(matchID, anchor: .center)
+                            }
+                        }
+                    }
                 }
 
                 if vm.linkPromptVisible {
@@ -326,6 +383,7 @@ public struct PageEditorView: View {
         }
         .onChange(of: pageURL) { _, newURL in
             vm.syncPage(url: newURL, title: store.activeDocument?.title ?? NotesLibraryStore.displayTitle(for: newURL))
+            wireStoreHooks()
         }
         .onChange(of: doc.title) { _, newTitle in
             if vm.lastPageURL == pageURL { vm.titleDraft = newTitle }
@@ -415,11 +473,15 @@ public struct PageEditorView: View {
         store.activePageLinkAction = {
             openLinkPrompt()
         }
+        store.activePageCommitTitleAction = {
+            commitTitleRename()
+        }
         store.activeDiagramMaximizeRequest = {
             guard let doc = store.activeDocument else { return }
+            let chapterURL = pageURL.deletingLastPathComponent()
             for block in doc.blocks {
-                if case let .diagram(title, rel) = block.kind {
-                    let url = pageURL.deletingLastPathComponent().appendingPathComponent(rel)
+                if case let .diagram(title, rel) = block.kind,
+                   let url = NotesLibraryStore.validatedInlineAssetURL(relativePath: rel, inChapter: chapterURL) {
                     store.openMaximizedDiagram(url: url, title: title.isEmpty ? "Diagram" : title, returnToPageURL: pageURL)
                     return
                 }

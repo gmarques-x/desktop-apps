@@ -7,7 +7,7 @@ public struct DiagramMaximizedView: View {
     let fileURL: URL
     let title: String
     let returnToPageURL: URL?
-    let theme: NotesThemePalette
+    let themeMonitor: NotesThemeMonitor
 
     @StateObject private var holder: MaximizedDiagramHolder
 
@@ -16,17 +16,18 @@ public struct DiagramMaximizedView: View {
         fileURL: URL,
         title: String,
         returnToPageURL: URL?,
-        theme: NotesThemePalette
+        themeMonitor: NotesThemeMonitor
     ) {
         self.store = store
         self.fileURL = fileURL
         self.title = title
         self.returnToPageURL = returnToPageURL
-        self.theme = theme
+        self.themeMonitor = themeMonitor
         _holder = StateObject(wrappedValue: MaximizedDiagramHolder(fileURL: fileURL, title: title))
     }
 
     private var controller: DiagramEditorController { holder.controller }
+    private var theme: NotesThemePalette { themeMonitor.palette }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -34,7 +35,7 @@ public struct DiagramMaximizedView: View {
             HStack(spacing: 8) {
                 if returnToPageURL != nil {
                     Button {
-                        controller.saveImmediately()
+                        controller.flushPendingEdits()
                         store.exitMaximizedDiagram()
                     } label: {
                         HStack(spacing: 4) {
@@ -187,11 +188,13 @@ public struct DiagramMaximizedView: View {
             }
         }
         .onAppear {
+            let ws = store
+            controller.onError = { [weak ws] msg in ws?.alertErrorMessage = msg }
             wireMenuHooks()
-            holder.installKeyMonitor(controller: controller, store: store)
+            holder.installKeyMonitor(controller: controller, store: ws)
         }
         .onDisappear {
-            controller.saveImmediately()
+            controller.flushPendingEdits()
             holder.removeKeyMonitor()
             clearMenuHooks()
         }
@@ -200,15 +203,19 @@ public struct DiagramMaximizedView: View {
     private func wireMenuHooks() {
         store.activeDiagramUndoAction = { controller.undo() }
         store.activeDiagramRedoAction = { controller.redo() }
+        store.activeDiagramSaveAction = { controller.flushPendingEdits() }
         store.activeDiagramZoomInAction = { controller.zoom(by: 1.18) }
         store.activeDiagramZoomOutAction = { controller.zoom(by: 0.85) }
         store.activeDiagramZoomResetAction = { controller.resetZoom() }
-        store.activeDiagramExportSVGAction = { controller.exportSVG(palette: theme) }
+        store.activeDiagramExportSVGAction = { [weak themeMonitor] in
+            controller.exportSVG(palette: themeMonitor?.palette ?? .everforestDark)
+        }
     }
 
     private func clearMenuHooks() {
         store.activeDiagramUndoAction = nil
         store.activeDiagramRedoAction = nil
+        store.activeDiagramSaveAction = nil
         store.activeDiagramZoomInAction = nil
         store.activeDiagramZoomOutAction = nil
         store.activeDiagramZoomResetAction = nil
@@ -228,8 +235,12 @@ private final class MaximizedDiagramHolder: ObservableObject {
     func installKeyMonitor(controller: DiagramEditorController, store: NotesWorkspaceStore) {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Let active text fields handle typing normally.
-            if NSApp.keyWindow?.firstResponder is NSTextView {
+            // Let active text fields and modals/sheets handle keystrokes normally.
+            if NSApp.keyWindow?.firstResponder is NSTextView
+                || NSApp.keyWindow?.attachedSheet != nil
+                || store.inlinePrompt != nil
+                || store.pendingDelete != nil
+                || store.pendingMove != nil {
                 return event
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
