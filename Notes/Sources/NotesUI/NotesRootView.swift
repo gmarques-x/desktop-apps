@@ -131,16 +131,11 @@ public struct NotesRootView: View {
         case .empty:
             NotesEmptyStateView(store: store, theme: theme)
         case .page:
-            // Replaced with PageEditorView in Task 6
-            VStack(spacing: 8) {
-                Text(store.activeDocument?.title ?? "Page")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(theme.fgOnBgColor)
-                Text("Editor canvas")
-                    .font(.system(size: 13))
-                    .foregroundStyle(theme.fgMutedColor)
+            if let pageURL = store.selectedEntry?.url {
+                PageEditorView(store: store, pageURL: pageURL, theme: theme)
+            } else {
+                NotesEmptyStateView(store: store, theme: theme)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .maximizedDiagram(_, title, returnURL):
             // Replaced with DiagramMaximizedView in Task 7
             VStack(spacing: 12) {

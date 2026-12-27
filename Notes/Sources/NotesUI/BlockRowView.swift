@@ -1,0 +1,482 @@
+import AppKit
+import NotesCore
+import SwiftUI
+
+public struct BlockRowView: View {
+    public let block: MarkdownBlock
+    public let index: Int
+    public let numberedIndex: Int
+    public let pageURL: URL
+    public let isFocused: Bool
+    public let isMultiSelected: Bool
+    public let theme: NotesThemePalette
+    public let onFocus: (_ shiftHeld: Bool) -> Void
+    public let onUpdate: (MarkdownBlockKind, _ coalesceKey: String?) -> Void
+    public let onSelectionChange: (NSRange) -> Void
+    public let onPrefixConvert: (PrefixConversionResult) -> Void
+    public let onSlashTrigger: (String?) -> Void
+    public let onSplit: ([InlineSpan], [InlineSpan]) -> Void
+    public let onMergePrevious: () -> Void
+    public let onMoveFocusUp: () -> Void
+    public let onMoveFocusDown: () -> Void
+    public let onIndentChange: (Int) -> Void
+    public let onInsertBelow: () -> Void
+    public let onDuplicate: () -> Void
+    public let onMoveUp: () -> Void
+    public let onMoveDown: () -> Void
+    public let onDelete: () -> Void
+    public let onTurnInto: (String) -> Void
+    public let onMaximizeDiagram: (URL, String) -> Void
+    public let onUndo: () -> Void
+    public let onRedo: () -> Void
+    public let onStartDrag: () -> NSItemProvider
+    public let onDropBlock: () -> Bool
+
+    @StateObject private var hoverModel = DotfilesHoverModel()
+    @StateObject private var rawRevealModel = DotfilesHoverModel()
+
+    public init(
+        block: MarkdownBlock,
+        index: Int,
+        numberedIndex: Int,
+        pageURL: URL,
+        isFocused: Bool,
+        isMultiSelected: Bool,
+        theme: NotesThemePalette,
+        onFocus: @escaping (Bool) -> Void,
+        onUpdate: @escaping (MarkdownBlockKind, String?) -> Void,
+        onSelectionChange: @escaping (NSRange) -> Void,
+        onPrefixConvert: @escaping (PrefixConversionResult) -> Void,
+        onSlashTrigger: @escaping (String?) -> Void,
+        onSplit: @escaping ([InlineSpan], [InlineSpan]) -> Void,
+        onMergePrevious: @escaping () -> Void,
+        onMoveFocusUp: @escaping () -> Void,
+        onMoveFocusDown: @escaping () -> Void,
+        onIndentChange: @escaping (Int) -> Void,
+        onInsertBelow: @escaping () -> Void,
+        onDuplicate: @escaping () -> Void,
+        onMoveUp: @escaping () -> Void,
+        onMoveDown: @escaping () -> Void,
+        onDelete: @escaping () -> Void,
+        onTurnInto: @escaping (String) -> Void,
+        onMaximizeDiagram: @escaping (URL, String) -> Void,
+        onUndo: @escaping () -> Void,
+        onRedo: @escaping () -> Void,
+        onStartDrag: @escaping () -> NSItemProvider,
+        onDropBlock: @escaping () -> Bool
+    ) {
+        self.block = block
+        self.index = index
+        self.numberedIndex = numberedIndex
+        self.pageURL = pageURL
+        self.isFocused = isFocused
+        self.isMultiSelected = isMultiSelected
+        self.theme = theme
+        self.onFocus = onFocus
+        self.onUpdate = onUpdate
+        self.onSelectionChange = onSelectionChange
+        self.onPrefixConvert = onPrefixConvert
+        self.onSlashTrigger = onSlashTrigger
+        self.onSplit = onSplit
+        self.onMergePrevious = onMergePrevious
+        self.onMoveFocusUp = onMoveFocusUp
+        self.onMoveFocusDown = onMoveFocusDown
+        self.onIndentChange = onIndentChange
+        self.onInsertBelow = onInsertBelow
+        self.onDuplicate = onDuplicate
+        self.onMoveUp = onMoveUp
+        self.onMoveDown = onMoveDown
+        self.onDelete = onDelete
+        self.onTurnInto = onTurnInto
+        self.onMaximizeDiagram = onMaximizeDiagram
+        self.onUndo = onUndo
+        self.onRedo = onRedo
+        self.onStartDrag = onStartDrag
+        self.onDropBlock = onDropBlock
+    }
+
+    public var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            // Hover left gutter (`+` insert & `⋮⋮` drag handle)
+            HStack(spacing: 2) {
+                Button(action: onInsertBelow) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.fgSubtleColor)
+                        .frame(width: 16, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Add block below")
+
+                Menu {
+                    Menu("Turn Into") {
+                        Button("Text") { onTurnInto("paragraph") }
+                        Button("Heading 1") { onTurnInto("h1") }
+                        Button("Heading 2") { onTurnInto("h2") }
+                        Button("Heading 3") { onTurnInto("h3") }
+                        Button("Bullet List") { onTurnInto("bullet") }
+                        Button("Numbered List") { onTurnInto("numbered") }
+                        Button("Checklist") { onTurnInto("checklist") }
+                        Button("Quote") { onTurnInto("quote") }
+                        Button("Callout") { onTurnInto("callout") }
+                        Button("Code Block") { onTurnInto("code") }
+                    }
+                    Divider()
+                    Button("Duplicate") { onDuplicate() }
+                    Button("Move Up") { onMoveUp() }
+                    Button("Move Down") { onMoveDown() }
+                    Divider()
+                    Button("Delete", role: .destructive) { onDelete() }
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(theme.fgSubtleColor)
+                        .frame(width: 16, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 16)
+                .onDrag(onStartDrag)
+                .help("Drag to reorder or click for options")
+            }
+            .opacity(hoverModel.isHovered || isMultiSelected ? 1 : 0)
+            .padding(.top, topHandleOffset)
+
+            // Block content
+            blockContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    let shift = NSEvent.modifierFlags.contains(.shift)
+                    onFocus(shift)
+                }
+        }
+        .padding(.vertical, verticalPadding)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                .fill(isMultiSelected ? theme.selectionBgColor.opacity(0.65) : .clear)
+        )
+        .onHover { hoverModel.isHovered = $0 }
+        .onDrop(of: [.plainText], isTargeted: nil) { _ in
+            onDropBlock()
+        }
+    }
+
+    private var topHandleOffset: CGFloat {
+        switch block.kind {
+        case .heading(1, _): return 6
+        case .heading(2, _): return 3
+        case .diagram: return 10
+        case .callout, .codeBlock: return 8
+        default: return 1
+        }
+    }
+
+    private var verticalPadding: CGFloat {
+        switch block.kind {
+        case .heading(1, _): return 6
+        case .heading(2, _): return 4
+        case .diagram, .codeBlock, .callout: return 6
+        default: return 2
+        }
+    }
+
+    @ViewBuilder
+    private var blockContent: some View {
+        switch block.kind {
+        case let .paragraph(spans):
+            editableText(spans: spans, fontSize: 14, weight: .regular, placeholder: isFocused ? "Type '/' for commands…" : "") { newSpans in
+                onUpdate(.paragraph(newSpans), "block-\(block.id)")
+            }
+
+        case let .heading(level, spans):
+            let size: CGFloat = level == 1 ? 23 : (level == 2 ? 18 : 15)
+            let weight: NSFont.Weight = level == 1 ? .bold : .semibold
+            editableText(spans: spans, fontSize: size, weight: weight, placeholder: "Heading \(level)") { newSpans in
+                onUpdate(.heading(level: level, newSpans), "block-\(block.id)")
+            }
+
+        case let .bulletItem(indent, spans):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(indent == 0 ? "•" : (indent == 1 ? "◦" : "▪"))
+                    .font(.system(size: indent == 0 ? 15 : 13, weight: .semibold))
+                    .foregroundStyle(theme.accentForegroundColor)
+                    .frame(width: 14, alignment: .center)
+                editableText(spans: spans, fontSize: 14, weight: .regular, placeholder: "List item") { newSpans in
+                    onUpdate(.bulletItem(indent: indent, newSpans), "block-\(block.id)")
+                }
+            }
+            .padding(.leading, CGFloat(indent) * 20)
+
+        case let .numberedItem(indent, spans):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(numberedIndex).")
+                    .font(.system(size: 13.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.fgMutedColor)
+                    .frame(minWidth: 18, alignment: .trailing)
+                editableText(spans: spans, fontSize: 14, weight: .regular, placeholder: "List item") { newSpans in
+                    onUpdate(.numberedItem(indent: indent, newSpans), "block-\(block.id)")
+                }
+            }
+            .padding(.leading, CGFloat(indent) * 20)
+
+        case let .checklistItem(indent, checked, spans):
+            HStack(alignment: .top, spacing: 9) {
+                Button {
+                    onUpdate(.checklistItem(indent: indent, checked: !checked, spans), nil)
+                } label: {
+                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 14.5))
+                        .foregroundStyle(checked ? theme.statusForegroundColor(for: .green) : theme.fgMutedColor)
+                        .padding(.top, 2)
+                }
+                .buttonStyle(.plain)
+
+                editableText(
+                    spans: spans,
+                    fontSize: 14,
+                    weight: .regular,
+                    placeholder: "To-do",
+                    strikethroughAll: checked
+                ) { newSpans in
+                    onUpdate(.checklistItem(indent: indent, checked: checked, newSpans), "block-\(block.id)")
+                }
+            }
+            .padding(.leading, CGFloat(indent) * 20)
+
+        case let .quote(spans):
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(theme.accentColor.opacity(0.75))
+                    .frame(width: 3)
+                editableText(spans: spans, fontSize: 14, weight: .regular, placeholder: "Quote") { newSpans in
+                    onUpdate(.quote(newSpans), "block-\(block.id)")
+                }
+            }
+            .padding(.vertical, 3)
+
+        case let .callout(kind, title, bodySpans):
+            let semantic: DotfilesSemanticColor = {
+                switch kind {
+                case .note: return .blue
+                case .tip: return .green
+                case .important: return .purple
+                case .warning: return .orange
+                case .caution: return .red
+                }
+            }()
+            let accent = theme.statusForegroundColor(for: semantic)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 7) {
+                    Image(systemName: kind.sfSymbol)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Menu {
+                        ForEach(CalloutKind.allCases, id: \.rawValue) { k in
+                            Button(k.displayName) {
+                                onUpdate(.callout(kind: k, title: title, body: bodySpans), nil)
+                            }
+                        }
+                    } label: {
+                        Text(title ?? kind.displayName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    Spacer()
+                }
+                editableText(spans: bodySpans, fontSize: 13.5, weight: .regular, placeholder: "Write note details…") { newSpans in
+                    onUpdate(.callout(kind: kind, title: title, body: newSpans), "block-\(block.id)")
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(accent.opacity(theme.isDark ? 0.11 : 0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .strokeBorder(accent.opacity(0.28), lineWidth: 1)
+            )
+
+        case let .codeBlock(language, code):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    TextField("language", text: Binding(
+                        get: { language },
+                        set: { onUpdate(.codeBlock(language: $0, code: code), "code-lang-\(block.id)") }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, weight: .medium).monospaced())
+                    .foregroundStyle(theme.fgMutedColor)
+                    .frame(width: 110)
+                    Spacer()
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(code, forType: .string)
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.fgMutedColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(theme.bg2Color.opacity(0.6))
+                .overlay(alignment: .bottom) {
+                    DotfilesDivider(theme: theme, subtle: true)
+                }
+
+                TextEditor(text: Binding(
+                    get: { code },
+                    set: { onUpdate(.codeBlock(language: language, code: $0), "code-\(block.id)") }
+                ))
+                .font(.system(size: 12.5).monospaced())
+                .foregroundStyle(theme.fgOnBg1Color)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: max(56, CGFloat(code.components(separatedBy: "\n").count) * 18 + 20))
+                .padding(10)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(theme.bg1Color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            )
+
+        case .divider:
+            DotfilesDivider(theme: theme)
+                .padding(.vertical, 10)
+
+        case let .diagram(title, relativePath):
+            let diagramURL = pageURL.deletingLastPathComponent().appendingPathComponent(relativePath)
+            // Replaced with DiagramInlineCardView in Task 7
+            HStack(spacing: 10) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .foregroundStyle(theme.statusForegroundColor(for: .aqua))
+                Text(title.isEmpty ? "Diagram" : title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.fgOnBg1Color)
+                Spacer()
+                Button("Maximize") {
+                    onMaximizeDiagram(diagramURL, title.isEmpty ? "Diagram" : title)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(theme.accentForegroundColor)
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(theme.bg1Color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            )
+
+        case let .rawMarkdown(raw):
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    rawRevealModel.isFocused.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: rawRevealModel.isFocused ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Image(systemName: "doc.plaintext")
+                            .font(.system(size: 11.5))
+                        Text("Preserved Markdown block")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                        Text(rawRevealModel.isFocused ? "Hide" : "View / Edit")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.accentForegroundColor)
+                    }
+                    .foregroundStyle(theme.fgMutedColor)
+                }
+                .buttonStyle(.plain)
+
+                if rawRevealModel.isFocused {
+                    TextEditor(text: Binding(
+                        get: { raw },
+                        set: { onUpdate(.rawMarkdown($0), "raw-\(block.id)") }
+                    ))
+                    .font(.system(size: 12).monospaced())
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 72)
+                    .padding(8)
+                    .background(theme.bg2Color.opacity(0.45))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
+                    .fill(theme.bg1Color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func editableText(
+        spans: [InlineSpan],
+        fontSize: CGFloat,
+        weight: NSFont.Weight,
+        placeholder: String,
+        strikethroughAll: Bool = false,
+        onChange: @escaping ([InlineSpan]) -> Void
+    ) -> some View {
+        if isFocused {
+            InlineRichTextView(
+                spans: spans,
+                placeholder: placeholder,
+                fontSize: fontSize,
+                fontWeight: weight,
+                theme: theme,
+                focusOnAppear: true,
+                initialCaretAtEnd: true,
+                onSpansChange: onChange,
+                onSelectionChange: onSelectionChange,
+                onPrefixConvert: onPrefixConvert,
+                onSlashTrigger: onSlashTrigger,
+                onSplitBlock: onSplit,
+                onMergePrevious: onMergePrevious,
+                onMoveFocusUp: onMoveFocusUp,
+                onMoveFocusDown: onMoveFocusDown,
+                onIndentChange: onIndentChange,
+                onUndo: onUndo,
+                onRedo: onRedo
+            )
+        } else {
+            let rendered = PageEditorPrefixHelper.attributedString(
+                from: spans,
+                fontSize: fontSize,
+                weight: weight,
+                theme: theme,
+                strikethroughAll: strikethroughAll
+            )
+            Group {
+                if spans.isEmpty || spans.allSatisfy({ $0.text.isEmpty }) {
+                    Text(placeholder.isEmpty ? " " : placeholder)
+                        .font(.system(size: fontSize, weight: weight == .bold ? .bold : (weight == .semibold ? .semibold : .regular)))
+                        .foregroundStyle(theme.fgSubtleColor)
+                } else {
+                    Text(rendered)
+                        .lineSpacing(fontSize >= 18 ? 3 : 5)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: ceil(fontSize * 1.48), alignment: .leading)
+        }
+    }
+}

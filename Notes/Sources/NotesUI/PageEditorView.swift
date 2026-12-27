@@ -1,0 +1,758 @@
+import AppKit
+import NotesCore
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+@Observable
+public final class PageEditorViewModel {
+    public var focusedBlockID: UUID?
+    public var selectedBlockIDs: Set<UUID> = []
+    public var selectionRange: NSRange = NSRange(location: 0, length: 0)
+    public var slashQuery: String?
+    public var slashBlockID: UUID?
+    public var slashSelectedIndex: Int = 0
+    public var draggingBlockID: UUID?
+    public var titleDraft: String = ""
+    public var lastPageURL: URL?
+    public var linkPromptVisible: Bool = false
+    public var linkPromptURL: String = ""
+    public var linkTargetBlockID: UUID?
+    public var linkTargetRange: NSRange = NSRange(location: 0, length: 0)
+
+    public init() {}
+
+    public func syncPage(url: URL, title: String) {
+        if lastPageURL != url {
+            lastPageURL = url
+            titleDraft = title
+            focusedBlockID = nil
+            selectedBlockIDs.removeAll()
+            slashQuery = nil
+            slashBlockID = nil
+            linkPromptVisible = false
+        } else if titleDraft != title {
+            titleDraft = title
+        }
+    }
+}
+
+public struct PageEditorView: View {
+    @Bindable var store: NotesWorkspaceStore
+    let pageURL: URL
+    let theme: NotesThemePalette
+    @StateObject private var vmHolder = ViewModelHolder()
+
+    public init(store: NotesWorkspaceStore, pageURL: URL, theme: NotesThemePalette) {
+        self.store = store
+        self.pageURL = pageURL
+        self.theme = theme
+    }
+
+    private var vm: PageEditorViewModel { vmHolder.model }
+
+    public var body: some View {
+        let doc = store.activeDocument ?? MarkdownDocument(title: NotesLibraryStore.displayTitle(for: pageURL), blocks: [])
+
+        VStack(spacing: 0) {
+            if store.externalConflictDetected {
+                DotfilesBannerCard(
+                    title: "This page changed on disk",
+                    message: "Reload to see external edits, or keep your local version.",
+                    systemImage: "exclamationmark.triangle",
+                    semantic: .orange,
+                    theme: theme
+                ) {
+                    HStack(spacing: 8) {
+                        Button("Reload") { store.reloadActivePageFromDisk() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                        Button("Keep Mine") { store.dismissConflictKeepMine() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.fgMutedColor)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            }
+
+            if store.pageFindVisible {
+                HStack(spacing: 8) {
+                    DotfilesSearchContainer(
+                        text: Binding(
+                            get: { store.pageFindQuery },
+                            set: { store.pageFindQuery = $0 }
+                        ),
+                        placeholder: "Find in page",
+                        theme: theme,
+                        focusTrigger: store.pageFindFocusTrigger,
+                        onCancel: {
+                            store.pageFindVisible = false
+                            store.pageFindQuery = ""
+                        }
+                    )
+                    .frame(maxWidth: 280)
+                    Spacer()
+                    DotfilesIconButton(
+                        systemName: "xmark",
+                        tooltip: "Close Find",
+                        size: .inline,
+                        surface: .bg1,
+                        theme: theme
+                    ) {
+                        store.pageFindVisible = false
+                        store.pageFindQuery = ""
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(height: DotfilesDesignTokens.subBarHeight + 6)
+                .background(theme.bgDimColor)
+                .overlay(alignment: .bottom) {
+                    DotfilesDivider(theme: theme, subtle: true)
+                }
+            }
+
+            // Multi-block selection toolbar
+            if vm.selectedBlockIDs.count > 1 {
+                HStack(spacing: 12) {
+                    Text("\(vm.selectedBlockIDs.count) blocks selected")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.fgOnBg1Color)
+                    Spacer()
+                    Button("Copy") { copySelectedBlocks(doc: doc) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.fgOnBg1Color)
+                    Button("Delete", role: .destructive) { deleteSelectedBlocks(doc: doc) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.statusForegroundColor(for: .red))
+                    Button("Clear") { vm.selectedBlockIDs.removeAll() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.fgMutedColor)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(theme.bg1Color)
+                .overlay(alignment: .bottom) { DotfilesDivider(theme: theme, subtle: true) }
+            }
+
+            ZStack(alignment: .top) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Editable Page Header Title (synced to filename)
+                        TextField("Untitled", text: Binding(
+                            get: { vm.titleDraft },
+                            set: { vm.titleDraft = $0 }
+                        ))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(theme.fgOnBgColor)
+                        .padding(.leading, 40)
+                        .padding(.bottom, 10)
+                        .onSubmit {
+                            commitTitleRename()
+                        }
+
+                        DotfilesDivider(theme: theme, subtle: true)
+                            .padding(.leading, 40)
+                            .padding(.bottom, 14)
+
+                        // Floating inline formatting bar when text is selected
+                        if vm.focusedBlockID != nil && vm.selectionRange.length > 0 {
+                            formattingBar(doc: doc)
+                                .padding(.leading, 40)
+                                .padding(.bottom, 8)
+                        }
+
+                        // Blocks
+                        let numberedMap = computeNumberedIndices(blocks: doc.blocks)
+                        ForEach(Array(doc.blocks.enumerated()), id: \.element.id) { idx, block in
+                            VStack(alignment: .leading, spacing: 4) {
+                                BlockRowView(
+                                    block: block,
+                                    index: idx,
+                                    numberedIndex: numberedMap[block.id] ?? 1,
+                                    pageURL: pageURL,
+                                    isFocused: vm.focusedBlockID == block.id,
+                                    isMultiSelected: vm.selectedBlockIDs.contains(block.id),
+                                    theme: theme,
+                                    onFocus: { shift in
+                                        if shift {
+                                            if vm.selectedBlockIDs.contains(block.id) {
+                                                vm.selectedBlockIDs.remove(block.id)
+                                            } else {
+                                                vm.selectedBlockIDs.insert(block.id)
+                                            }
+                                        } else {
+                                            vm.selectedBlockIDs.removeAll()
+                                            if block.kind.isTextEditable {
+                                                vm.focusedBlockID = block.id
+                                            }
+                                        }
+                                    },
+                                    onUpdate: { newKind, coalesce in
+                                        updateBlock(id: block.id, kind: newKind, coalesceKey: coalesce)
+                                    },
+                                    onSelectionChange: { range in
+                                        if vm.focusedBlockID == block.id {
+                                            vm.selectionRange = range
+                                        }
+                                    },
+                                    onPrefixConvert: { result in
+                                        handlePrefixConvert(blockID: block.id, result: result)
+                                    },
+                                    onSlashTrigger: { query in
+                                        if let query {
+                                            vm.slashBlockID = block.id
+                                            vm.slashQuery = query
+                                            vm.slashSelectedIndex = 0
+                                        } else if vm.slashBlockID == block.id {
+                                            vm.slashQuery = nil
+                                            vm.slashBlockID = nil
+                                        }
+                                    },
+                                    onSplit: { before, after in
+                                        if let query = vm.slashQuery, vm.slashBlockID == block.id {
+                                            let matches = SlashCommandItem.filtered(query: query)
+                                            if let chosen = matches.indices.contains(vm.slashSelectedIndex) ? matches[vm.slashSelectedIndex] : matches.first {
+                                                applySlashCommand(chosen, onBlockID: block.id)
+                                                return
+                                            }
+                                        }
+                                        splitBlock(id: block.id, before: before, after: after)
+                                    },
+                                    onMergePrevious: {
+                                        mergeWithPrevious(blockID: block.id)
+                                    },
+                                    onMoveFocusUp: {
+                                        if let q = vm.slashQuery, vm.slashBlockID == block.id {
+                                            let count = SlashCommandItem.filtered(query: q).count
+                                            if count > 0 {
+                                                vm.slashSelectedIndex = (vm.slashSelectedIndex - 1 + count) % count
+                                                return
+                                            }
+                                        }
+                                        moveFocus(from: idx, delta: -1, blocks: doc.blocks)
+                                    },
+                                    onMoveFocusDown: {
+                                        if let q = vm.slashQuery, vm.slashBlockID == block.id {
+                                            let count = SlashCommandItem.filtered(query: q).count
+                                            if count > 0 {
+                                                vm.slashSelectedIndex = (vm.slashSelectedIndex + 1) % count
+                                                return
+                                            }
+                                        }
+                                        moveFocus(from: idx, delta: 1, blocks: doc.blocks)
+                                    },
+                                    onIndentChange: { delta in
+                                        changeIndent(blockID: block.id, delta: delta)
+                                    },
+                                    onInsertBelow: {
+                                        insertBlockBelow(index: idx)
+                                    },
+                                    onDuplicate: {
+                                        duplicateBlock(index: idx)
+                                    },
+                                    onMoveUp: {
+                                        moveBlock(from: idx, to: max(0, idx - 1))
+                                    },
+                                    onMoveDown: {
+                                        moveBlock(from: idx, to: min(doc.blocks.count - 1, idx + 1))
+                                    },
+                                    onDelete: {
+                                        deleteBlock(id: block.id)
+                                    },
+                                    onTurnInto: { cmdID in
+                                        turnInto(blockID: block.id, commandID: cmdID)
+                                    },
+                                    onMaximizeDiagram: { diagURL, diagTitle in
+                                        store.openMaximizedDiagram(url: diagURL, title: diagTitle, returnToPageURL: pageURL)
+                                    },
+                                    onUndo: { store.undoActivePage() },
+                                    onRedo: { store.redoActivePage() },
+                                    onStartDrag: {
+                                        vm.draggingBlockID = block.id
+                                        return NSItemProvider(object: block.id.uuidString as NSString)
+                                    },
+                                    onDropBlock: {
+                                        guard let dragged = vm.draggingBlockID, dragged != block.id,
+                                              let fromIdx = doc.blocks.firstIndex(where: { $0.id == dragged }) else {
+                                            return false
+                                        }
+                                        vm.draggingBlockID = nil
+                                        moveBlock(from: fromIdx, to: idx)
+                                        return true
+                                    }
+                                )
+
+                                if let q = vm.slashQuery, vm.slashBlockID == block.id {
+                                    SlashCommandPopover(query: q, selectedIndex: vm.slashSelectedIndex, theme: theme) { item in
+                                        applySlashCommand(item, onBlockID: block.id)
+                                    }
+                                    .padding(.leading, 40)
+                                }
+                            }
+                        }
+
+                        // Clickable trailing blank area to append a new paragraph seamlessly
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 180)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                appendEmptyParagraph()
+                            }
+                    }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(.horizontal, 40)
+                    .padding(.top, 36)
+                    .padding(.bottom, 60)
+                    .frame(maxWidth: .infinity)
+                }
+
+                if vm.linkPromptVisible {
+                    linkPromptModal
+                }
+            }
+        }
+        .background(theme.bgColor)
+        .onAppear {
+            vm.syncPage(url: pageURL, title: doc.title)
+            wireStoreHooks()
+        }
+        .onChange(of: pageURL) { _, newURL in
+            vm.syncPage(url: newURL, title: store.activeDocument?.title ?? NotesLibraryStore.displayTitle(for: newURL))
+        }
+        .onChange(of: doc.title) { _, newTitle in
+            if vm.lastPageURL == pageURL { vm.titleDraft = newTitle }
+        }
+    }
+
+    private func formattingBar(doc: MarkdownDocument) -> some View {
+        HStack(spacing: 4) {
+            formatButton("bold", tooltip: "Bold (⌘B)") { applyFormat(.bold) }
+            formatButton("italic", tooltip: "Italic (⌘I)") { applyFormat(.italic) }
+            formatButton("chevron.left.forwardslash.chevron.right", tooltip: "Inline Code (⌘E)") { applyFormat(.code) }
+            formatButton("strikethrough", tooltip: "Strikethrough (⇧⌘X)") { applyFormat(.strikethrough) }
+            DotfilesDivider(theme: theme, axis: .vertical).frame(height: 14).padding(.horizontal, 2)
+            formatButton("link", tooltip: "Add Link (⌘K)") { openLinkPrompt() }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                .fill(theme.bg1Color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+        )
+        .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.25, lightOpacity: 0.12), radius: 8, y: 3)
+    }
+
+    private func formatButton(_ icon: String, tooltip: String, action: @escaping () -> Void) -> some View {
+        DotfilesIconButton(
+            systemName: icon,
+            tooltip: tooltip,
+            size: .inline,
+            iconSize: 11.5,
+            surface: .bg1,
+            theme: theme,
+            action: action
+        )
+    }
+
+    private var linkPromptModal: some View {
+        ZStack {
+            Color.black.opacity(0.24)
+                .ignoresSafeArea()
+                .onTapGesture { vm.linkPromptVisible = false }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Insert Link")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.fgOnBg1Color)
+                TextField("https://example.com", text: Binding(
+                    get: { vm.linkPromptURL },
+                    set: { vm.linkPromptURL = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { applyPendingLink() }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { vm.linkPromptVisible = false }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.fgMutedColor)
+                    Button("Apply") { applyPendingLink() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.accentForegroundColor)
+                }
+            }
+            .padding(16)
+            .frame(width: 320)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(theme.bg1Color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            )
+            .padding(.top, 90)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func wireStoreHooks() {
+        store.activePageFormatAction = { style in
+            applyFormat(style)
+        }
+        store.activePageLinkAction = {
+            openLinkPrompt()
+        }
+        store.activeDiagramMaximizeRequest = {
+            guard let doc = store.activeDocument else { return }
+            for block in doc.blocks {
+                if case let .diagram(title, rel) = block.kind {
+                    let url = pageURL.deletingLastPathComponent().appendingPathComponent(rel)
+                    store.openMaximizedDiagram(url: url, title: title.isEmpty ? "Diagram" : title, returnToPageURL: pageURL)
+                    return
+                }
+            }
+        }
+    }
+
+    private func commitTitleRename() {
+        let trimmed = vm.titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != store.activeDocument?.title else { return }
+        store.renameEntry(url: pageURL, kind: .page, to: trimmed)
+    }
+
+    private func updateBlock(id: UUID, kind: MarkdownBlockKind, coalesceKey: String?) {
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == id }) else { return }
+        doc.blocks[idx].kind = kind
+        store.updateActiveDocument(doc, coalesceKey: coalesceKey)
+    }
+
+    private func handlePrefixConvert(blockID: UUID, result: PrefixConversionResult) {
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        let remSpans = result.remainder.isEmpty ? [] : [InlineSpan(text: result.remainder)]
+        switch result.kind {
+        case .divider:
+            doc.blocks[idx].kind = .divider
+            let next = MarkdownBlock(kind: .paragraph([]))
+            doc.blocks.insert(next, at: idx + 1)
+            vm.focusedBlockID = next.id
+        case .codeBlock:
+            doc.blocks[idx].kind = .codeBlock(language: "", code: result.remainder)
+            vm.focusedBlockID = nil
+        default:
+            doc.blocks[idx].kind = replaceSpans(in: result.kind, with: remSpans)
+            vm.focusedBlockID = blockID
+        }
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func applySlashCommand(_ item: SlashCommandItem, onBlockID blockID: UUID) {
+        vm.slashQuery = nil
+        vm.slashBlockID = nil
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+
+        if item.id == "diagram" {
+            do {
+                let created = try store.library.createInlineDiagram(title: "Diagram", forPageAt: pageURL)
+                doc.blocks[idx].kind = .diagram(title: "Diagram", relativePath: created.relativePath)
+                let next = MarkdownBlock(kind: .paragraph([]))
+                doc.blocks.insert(next, at: idx + 1)
+                vm.focusedBlockID = next.id
+                store.updateActiveDocument(doc, coalesceKey: nil)
+                store.saveActivePageImmediately()
+            } catch {
+                store.alertErrorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        if item.id == "divider" {
+            doc.blocks[idx].kind = .divider
+            let next = MarkdownBlock(kind: .paragraph([]))
+            doc.blocks.insert(next, at: idx + 1)
+            vm.focusedBlockID = next.id
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            return
+        }
+
+        doc.blocks[idx].kind = blockKind(for: item.id, existingSpans: [])
+        store.updateActiveDocument(doc, coalesceKey: nil)
+        vm.focusedBlockID = doc.blocks[idx].kind.isTextEditable ? blockID : nil
+    }
+
+    private func turnInto(blockID: UUID, commandID: String) {
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        let existingSpans = extractSpans(from: doc.blocks[idx].kind)
+        doc.blocks[idx].kind = blockKind(for: commandID, existingSpans: existingSpans)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func splitBlock(id: UUID, before: [InlineSpan], after: [InlineSpan]) {
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == id }) else { return }
+        let currentKind = doc.blocks[idx].kind
+        // Pressing Enter on an empty list/quote item exits back to paragraph.
+        if before.isEmpty && after.isEmpty && !isParagraph(currentKind) {
+            doc.blocks[idx].kind = .paragraph([])
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            vm.focusedBlockID = id
+            return
+        }
+        doc.blocks[idx].kind = replaceSpans(in: currentKind, with: before)
+        let nextKind: MarkdownBlockKind = {
+            switch currentKind {
+            case let .bulletItem(indent, _): return .bulletItem(indent: indent, after)
+            case let .numberedItem(indent, _): return .numberedItem(indent: indent, after)
+            case let .checklistItem(indent, _, _): return .checklistItem(indent: indent, checked: false, after)
+            default: return .paragraph(after)
+            }
+        }()
+        let nextBlock = MarkdownBlock(kind: nextKind)
+        doc.blocks.insert(nextBlock, at: idx + 1)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+        vm.focusedBlockID = nextBlock.id
+    }
+
+    private func mergeWithPrevious(blockID: UUID) {
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        let kind = doc.blocks[idx].kind
+        // If indented or non-paragraph, first outdent / convert to paragraph.
+        switch kind {
+        case let .bulletItem(indent, spans) where indent > 0:
+            doc.blocks[idx].kind = .bulletItem(indent: indent - 1, spans)
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            return
+        case let .numberedItem(indent, spans) where indent > 0:
+            doc.blocks[idx].kind = .numberedItem(indent: indent - 1, spans)
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            return
+        case let .checklistItem(indent, checked, spans) where indent > 0:
+            doc.blocks[idx].kind = .checklistItem(indent: indent - 1, checked: checked, spans)
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            return
+        default:
+            if !isParagraph(kind) {
+                doc.blocks[idx].kind = .paragraph(extractSpans(from: kind))
+                store.updateActiveDocument(doc, coalesceKey: nil)
+                return
+            }
+        }
+        guard idx > 0 else { return }
+        let prev = doc.blocks[idx - 1]
+        guard prev.kind.isTextEditable else {
+            doc.blocks.remove(at: idx)
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            vm.focusedBlockID = nil
+            return
+        }
+        let merged = extractSpans(from: prev.kind) + extractSpans(from: kind)
+        doc.blocks[idx - 1].kind = replaceSpans(in: prev.kind, with: merged)
+        doc.blocks.remove(at: idx)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+        vm.focusedBlockID = prev.id
+    }
+
+    private func moveFocus(from index: Int, delta: Int, blocks: [MarkdownBlock]) {
+        var next = index + delta
+        while blocks.indices.contains(next) {
+            if blocks[next].kind.isTextEditable {
+                vm.focusedBlockID = blocks[next].id
+                return
+            }
+            next += delta
+        }
+    }
+
+    private func changeIndent(blockID: UUID, delta: Int) {
+        guard var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        switch doc.blocks[idx].kind {
+        case let .bulletItem(indent, spans):
+            doc.blocks[idx].kind = .bulletItem(indent: max(0, min(3, indent + delta)), spans)
+        case let .numberedItem(indent, spans):
+            doc.blocks[idx].kind = .numberedItem(indent: max(0, min(3, indent + delta)), spans)
+        case let .checklistItem(indent, checked, spans):
+            doc.blocks[idx].kind = .checklistItem(indent: max(0, min(3, indent + delta)), checked: checked, spans)
+        default:
+            return
+        }
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func insertBlockBelow(index: Int) {
+        guard var doc = store.activeDocument else { return }
+        let newBlock = MarkdownBlock(kind: .paragraph([]))
+        doc.blocks.insert(newBlock, at: min(index + 1, doc.blocks.count))
+        store.updateActiveDocument(doc, coalesceKey: nil)
+        vm.focusedBlockID = newBlock.id
+    }
+
+    private func appendEmptyParagraph() {
+        guard var doc = store.activeDocument else { return }
+        if let last = doc.blocks.last, last.kind == .paragraph([]) {
+            vm.focusedBlockID = last.id
+            return
+        }
+        let block = MarkdownBlock(kind: .paragraph([]))
+        doc.blocks.append(block)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+        vm.focusedBlockID = block.id
+    }
+
+    private func duplicateBlock(index: Int) {
+        guard var doc = store.activeDocument, doc.blocks.indices.contains(index) else { return }
+        let copy = MarkdownBlock(kind: doc.blocks[index].kind)
+        doc.blocks.insert(copy, at: index + 1)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func moveBlock(from: Int, to: Int) {
+        guard var doc = store.activeDocument,
+              doc.blocks.indices.contains(from),
+              doc.blocks.indices.contains(to),
+              from != to else { return }
+        let moved = doc.blocks.remove(at: from)
+        doc.blocks.insert(moved, at: to)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func deleteBlock(id: UUID) {
+        guard var doc = store.activeDocument else { return }
+        doc.blocks.removeAll { $0.id == id }
+        if vm.focusedBlockID == id { vm.focusedBlockID = nil }
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func copySelectedBlocks(doc: MarkdownDocument) {
+        let selected = doc.blocks.filter { vm.selectedBlockIDs.contains($0.id) }
+        let tempDoc = MarkdownDocument(title: doc.title, blocks: selected)
+        let text = MarkdownBlockCodec.serialize(tempDoc)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        store.showToast("Copied \(selected.count) blocks")
+    }
+
+    private func deleteSelectedBlocks(doc: MarkdownDocument) {
+        var updated = doc
+        updated.blocks.removeAll { vm.selectedBlockIDs.contains($0.id) }
+        vm.selectedBlockIDs.removeAll()
+        store.updateActiveDocument(updated, coalesceKey: nil)
+    }
+
+    private func applyFormat(_ style: InlineStyle) {
+        guard let blockID = vm.focusedBlockID,
+              vm.selectionRange.length > 0,
+              var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        let spans = extractSpans(from: doc.blocks[idx].kind)
+        let toggled = PageEditorPrefixHelper.toggleStyle(style, in: spans, range: vm.selectionRange)
+        doc.blocks[idx].kind = replaceSpans(in: doc.blocks[idx].kind, with: toggled)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func openLinkPrompt() {
+        guard let blockID = vm.focusedBlockID, vm.selectionRange.length > 0 else { return }
+        vm.linkTargetBlockID = blockID
+        vm.linkTargetRange = vm.selectionRange
+        vm.linkPromptURL = ""
+        vm.linkPromptVisible = true
+    }
+
+    private func applyPendingLink() {
+        vm.linkPromptVisible = false
+        guard let blockID = vm.linkTargetBlockID,
+              var doc = store.activeDocument,
+              let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+        let spans = extractSpans(from: doc.blocks[idx].kind)
+        let updated = PageEditorPrefixHelper.applyLink(vm.linkPromptURL, in: spans, range: vm.linkTargetRange)
+        doc.blocks[idx].kind = replaceSpans(in: doc.blocks[idx].kind, with: updated)
+        store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    // MARK: - Block Kind Helpers
+
+    private func computeNumberedIndices(blocks: [MarkdownBlock]) -> [UUID: Int] {
+        var map: [UUID: Int] = [:]
+        var counters: [Int: Int] = [:]
+        for block in blocks {
+            if case let .numberedItem(indent, _) = block.kind {
+                for key in counters.keys where key > indent { counters.removeValue(forKey: key) }
+                let next = (counters[indent] ?? 0) + 1
+                counters[indent] = next
+                map[block.id] = next
+            } else {
+                counters.removeAll()
+            }
+        }
+        return map
+    }
+
+    private func isParagraph(_ kind: MarkdownBlockKind) -> Bool {
+        if case .paragraph = kind { return true }
+        return false
+    }
+
+    private func extractSpans(from kind: MarkdownBlockKind) -> [InlineSpan] {
+        switch kind {
+        case let .paragraph(s), let .heading(_, s), let .bulletItem(_, s),
+             let .numberedItem(_, s), let .checklistItem(_, _, s),
+             let .quote(s), let .callout(_, _, s):
+            return s
+        case let .codeBlock(_, code):
+            return code.isEmpty ? [] : [InlineSpan(text: code)]
+        default:
+            return []
+        }
+    }
+
+    private func replaceSpans(in kind: MarkdownBlockKind, with spans: [InlineSpan]) -> MarkdownBlockKind {
+        switch kind {
+        case .paragraph: return .paragraph(spans)
+        case let .heading(level, _): return .heading(level: level, spans)
+        case let .bulletItem(indent, _): return .bulletItem(indent: indent, spans)
+        case let .numberedItem(indent, _): return .numberedItem(indent: indent, spans)
+        case let .checklistItem(indent, checked, _): return .checklistItem(indent: indent, checked: checked, spans)
+        case .quote: return .quote(spans)
+        case let .callout(k, title, _): return .callout(kind: k, title: title, body: spans)
+        default: return kind
+        }
+    }
+
+    private func blockKind(for commandID: String, existingSpans: [InlineSpan]) -> MarkdownBlockKind {
+        switch commandID {
+        case "h1": return .heading(level: 1, existingSpans)
+        case "h2": return .heading(level: 2, existingSpans)
+        case "h3": return .heading(level: 3, existingSpans)
+        case "bullet": return .bulletItem(indent: 0, existingSpans)
+        case "numbered": return .numberedItem(indent: 0, existingSpans)
+        case "checklist": return .checklistItem(indent: 0, checked: false, existingSpans)
+        case "quote": return .quote(existingSpans)
+        case "callout": return .callout(kind: .note, title: nil, body: existingSpans)
+        case "code": return .codeBlock(language: "", code: existingSpans.map(\.text).joined())
+        case "divider": return .divider
+        default: return .paragraph(existingSpans)
+        }
+    }
+}
+
+@MainActor
+private final class ViewModelHolder: ObservableObject {
+    let model = PageEditorViewModel()
+}
