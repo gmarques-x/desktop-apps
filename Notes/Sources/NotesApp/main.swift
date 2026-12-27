@@ -1,4 +1,15 @@
 import AppKit
+import NotesUI
 
-// Stub entry point replaced in Task 5.
-_ = NSApplication.shared
+@MainActor
+private func bootstrap() {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let delegate = NotesAppDelegate()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) {
+        app.run()
+    }
+}
+
+bootstrap()
