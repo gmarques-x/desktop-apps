@@ -84,3 +84,9 @@ public extension NotesThemePalette {
         )
     }
 }
+
+public extension DiagramSVGExporter {
+    static func exportSVG(document: DiagramDocument, palette: NotesThemePalette) -> String {
+        exportSVG(document: document, theme: palette.diagramThemeHex)
+    }
+}
