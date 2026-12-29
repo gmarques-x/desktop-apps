@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a native macOS-style Notes AppIcon.icns with a deep Everforest moss-slate squircle,
-// crisp warm off-white page card, clean typography bars, and a subtle connected-node diagram badge.
+// Generates a flat matte Material Paper Cut Notes AppIcon.icns with a warm ochre squircle,
+// clipped 45-degree cast shadow, warm paper card, sage binding band, and 3-node graph.
 // Usage: swift scripts/generate-icon.swift <output.icns>
 
 guard CommandLine.arguments.count >= 2 else {
@@ -61,97 +61,114 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     let inset = s * 0.095
     let tileRect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let squircle = continuousSquircle(in: tileRect, cornerRadius: tileRect.width * 0.2237)
-    let cs = CGColorSpaceCreateDeviceRGB()
 
+    func unit(_ v: CGFloat) -> CGFloat { (v / 88.0) * tileRect.width }
+    func pt(_ sx: CGFloat, _ sy: CGFloat) -> CGPoint {
+        CGPoint(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy - 6.0) / 88.0) * tileRect.height
+        )
+    }
+    func rect(_ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat) -> CGRect {
+        CGRect(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy + sh - 6.0) / 88.0) * tileRect.height,
+            width: unit(sw),
+            height: unit(sh)
+        )
+    }
+
+    // Outer macOS tile drop shadow
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -s * 0.015), blur: s * 0.03, color: NSColor.black.withAlphaComponent(0.32).cgColor)
+    cg.setShadow(
+        offset: CGSize(width: 0, height: -s * 0.015),
+        blur: s * 0.03,
+        color: NSColor.black.withAlphaComponent(0.28).cgColor
+    )
     cg.addPath(squircle)
-    cg.setFillColor(rgba(0x1F2D28).cgColor)
+    cg.setFillColor(rgba(0xC48938).cgColor)
     cg.fillPath()
     cg.restoreGState()
 
+    // Clipped matte interior (zero gloss, zero bevel, zero inner blur)
     cg.saveGState()
     cg.addPath(squircle)
     cg.clip()
 
-    if let grad = CGGradient(colorsSpace: cs, colors: [rgba(0x527360).cgColor, rgba(0x1E2C27).cgColor] as CFArray, locations: [0.0, 1.0]) {
-        cg.drawLinearGradient(grad, start: CGPoint(x: tileRect.midX, y: tileRect.maxY), end: CGPoint(x: tileRect.midX, y: tileRect.minY), options: [])
-    }
+    cg.setFillColor(rgba(0xC48938).cgColor)
+    cg.fill(tileRect)
 
-    if let sheen = CGGradient(colorsSpace: cs, colors: [rgba(0xE8F5DF, alpha: 0.16).cgColor, rgba(0xFFFFFF, alpha: 0.0).cgColor] as CFArray, locations: [0.0, 1.0]) {
-        cg.drawRadialGradient(sheen, startCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08), startRadius: 0, endCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08), endRadius: tileRect.width * 0.72, options: [])
-    }
-
-    // Crisp warm off-white page card
-    let sheetW = tileRect.width * 0.62
-    let sheetH = tileRect.height * 0.66
-    let sheetRect = CGRect(x: tileRect.midX - sheetW * 0.5, y: tileRect.midY - sheetH * 0.5, width: sheetW, height: sheetH)
-    let sheetPath = CGPath(roundedRect: sheetRect, cornerWidth: s * 0.055, cornerHeight: s * 0.055, transform: nil)
-
-    cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -s * 0.012), blur: s * 0.025, color: rgba(0x101815, alpha: 0.42).cgColor)
-    cg.addPath(sheetPath)
-    cg.setFillColor(rgba(0xFAF6EE).cgColor)
+    // 45-degree flat cast shadow
+    let shadowPath = CGMutablePath()
+    shadowPath.addLines(between: [
+        pt(26, 77), pt(74, 23), pt(104, 53), pt(56, 107)
+    ])
+    shadowPath.closeSubpath()
+    cg.addPath(shadowPath)
+    cg.setFillColor(rgba(0x966524).cgColor)
     cg.fillPath()
-    cg.restoreGState()
+
+    // Warm paper card (#FBF8F1)
+    let cardRect = rect(25, 22, 50, 56)
+    let cardR = unit(5.5)
+    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cardR, cornerHeight: cardR, transform: nil)
+    cg.addPath(cardPath)
+    cg.setFillColor(rgba(0xFBF8F1).cgColor)
+    cg.fillPath()
 
     cg.saveGState()
-    cg.addPath(sheetPath)
+    cg.addPath(cardPath)
     cg.clip()
 
-    // Subtle top accent band
-    cg.setFillColor(rgba(0x83A878).cgColor)
-    cg.fill(CGRect(x: sheetRect.minX, y: sheetRect.maxY - sheetH * 0.14, width: sheetW, height: sheetH * 0.14))
+    // Sage top binding strip (#4C7A63)
+    cg.setFillColor(rgba(0x4C7A63).cgColor)
+    cg.fill(rect(25, 22, 50, 10))
 
-    // Clean prose lines
-    let padX = sheetW * 0.13
-    let lineH = size >= 64 ? max(1.6, sheetH * 0.058) : max(1.1, sheetH * 0.08)
-    let lineSpecs: [(yFrac: CGFloat, wFrac: CGFloat, color: UInt32)] = size >= 64
-        ? [
-            (0.70, 0.50, 0x2F3B34),
-            (0.56, 0.72, 0x9AA398),
-            (0.45, 0.58, 0x9AA398)
+    // Prose lines (single bold title bar at <=32px)
+    let lineR = unit(2)
+    let lines: [(CGRect, UInt32)]
+    if size >= 64 {
+        lines = [
+            (rect(32, 38, 24, 4.5), 0x383B39),
+            (rect(32, 47, 35, 4.0), 0xB2ABA0)
         ]
-        : [
-            (0.64, 0.54, 0x2F3B34),
-            (0.44, 0.68, 0x9AA398)
+    } else {
+        lines = [
+            (rect(32, 39, 32, 6.0), 0x383B39)
         ]
-    for spec in lineSpecs {
-        let r = CGRect(x: sheetRect.minX + padX, y: sheetRect.minY + sheetH * spec.yFrac, width: sheetW * spec.wFrac, height: lineH)
-        cg.setFillColor(rgba(spec.color).cgColor)
-        cg.addPath(CGPath(roundedRect: r, cornerWidth: lineH * 0.45, cornerHeight: lineH * 0.45, transform: nil))
+    }
+    for (lineRect, color) in lines {
+        cg.addPath(CGPath(roundedRect: lineRect, cornerWidth: lineR, cornerHeight: lineR, transform: nil))
+        cg.setFillColor(rgba(color).cgColor)
         cg.fillPath()
     }
 
-    // Mini 3-node connected diagram motif at bottom of card
-    let n1 = CGPoint(x: sheetRect.minX + sheetW * 0.25, y: sheetRect.minY + sheetH * 0.22)
-    let n2 = CGPoint(x: sheetRect.minX + sheetW * 0.50, y: sheetRect.minY + sheetH * 0.31)
-    let n3 = CGPoint(x: sheetRect.minX + sheetW * 0.75, y: sheetRect.minY + sheetH * 0.19)
+    // 3-node connected diagram motif
+    let n1 = pt(35, 66)
+    let n2 = pt(50, 58)
+    let n3 = pt(65, 67)
 
-    cg.setStrokeColor(rgba(0x5E8C75).cgColor)
-    cg.setLineWidth(max(1.2, sheetW * 0.032))
+    let edgePath = CGMutablePath()
+    edgePath.addLines(between: [n1, n2, n3])
+    cg.addPath(edgePath)
+    cg.setStrokeColor(rgba(0x4C7A63).cgColor)
+    cg.setLineWidth(size >= 64 ? unit(3.0) : max(1.2, unit(3.8)))
     cg.setLineCap(.round)
-    cg.move(to: n1)
-    cg.addLine(to: n2)
-    cg.addLine(to: n3)
+    cg.setLineJoin(.round)
     cg.strokePath()
 
-    let nodeR = max(2.2, sheetW * 0.072)
-    let nodes: [(CGPoint, UInt32)] = [(n1, 0x4E8E6E), (n2, 0x4A88A8), (n3, 0xC87D4B)]
-    for (pt, color) in nodes {
-        let nr = CGRect(x: pt.x - nodeR, y: pt.y - nodeR, width: nodeR * 2, height: nodeR * 2)
+    let nodeR = size >= 64 ? unit(4.2) : max(1.8, unit(5.2))
+    let nodes: [(CGPoint, UInt32)] = [
+        (n1, 0x4C7A63),
+        (n2, 0x3B7A9E),
+        (n3, 0xC96846)
+    ]
+    for (center, color) in nodes {
         cg.setFillColor(rgba(color).cgColor)
-        cg.fillEllipse(in: nr)
+        cg.fillEllipse(in: CGRect(x: center.x - nodeR, y: center.y - nodeR, width: nodeR * 2, height: nodeR * 2))
     }
+
     cg.restoreGState()
-
-    let bevelInset = max(0.75, s * 0.008)
-    let innerRect = tileRect.insetBy(dx: bevelInset, dy: bevelInset)
-    cg.addPath(continuousSquircle(in: innerRect, cornerRadius: innerRect.width * 0.2237))
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.24).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.012))
-    cg.strokePath()
-
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()
     return rep

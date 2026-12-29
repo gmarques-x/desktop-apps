@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a native macOS-style Command Center AppIcon.icns with a deep charcoal-to-emerald-slate
-// continuous squircle, matte instrument card, telemetry gridlines, crisp pulse waveform, and live dot.
+// Generates a flat matte Material Paper Cut Command Center AppIcon.icns with a slate-teal squircle,
+// clipped 45-degree cast shadow, matte instrument card, stepped bars, and crisp flat pulse line.
 // Usage: swift scripts/generate-icon.swift <output.icns>
 
 guard CommandLine.arguments.count >= 2 else {
@@ -61,144 +61,113 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     let inset = s * 0.095
     let tileRect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let squircle = continuousSquircle(in: tileRect, cornerRadius: tileRect.width * 0.2237)
-    let cs = CGColorSpaceCreateDeviceRGB()
 
-    // Outer drop shadow
+    func unit(_ v: CGFloat) -> CGFloat { (v / 88.0) * tileRect.width }
+    func pt(_ sx: CGFloat, _ sy: CGFloat) -> CGPoint {
+        CGPoint(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy - 6.0) / 88.0) * tileRect.height
+        )
+    }
+    func rect(_ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat) -> CGRect {
+        CGRect(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy + sh - 6.0) / 88.0) * tileRect.height,
+            width: unit(sw),
+            height: unit(sh)
+        )
+    }
+
+    // Outer macOS tile drop shadow
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -s * 0.015), blur: s * 0.03, color: NSColor.black.withAlphaComponent(0.36).cgColor)
+    cg.setShadow(
+        offset: CGSize(width: 0, height: -s * 0.015),
+        blur: s * 0.03,
+        color: NSColor.black.withAlphaComponent(0.28).cgColor
+    )
     cg.addPath(squircle)
-    cg.setFillColor(rgba(0x1E262B).cgColor)
+    cg.setFillColor(rgba(0x2D4245).cgColor)
     cg.fillPath()
     cg.restoreGState()
 
+    // Clipped matte interior (zero gloss, zero bevel, zero inner glow)
     cg.saveGState()
     cg.addPath(squircle)
     cg.clip()
 
-    // Charcoal-to-emerald-slate background gradient
-    if let grad = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0x34464A).cgColor, rgba(0x1B2327).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawLinearGradient(
-            grad,
-            start: CGPoint(x: tileRect.midX, y: tileRect.maxY),
-            end: CGPoint(x: tileRect.midX, y: tileRect.minY),
-            options: []
-        )
-    }
+    cg.setFillColor(rgba(0x2D4245).cgColor)
+    cg.fill(tileRect)
 
-    if let sheen = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0xA7C080, alpha: 0.16).cgColor, rgba(0xA7C080, alpha: 0.0).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawRadialGradient(
-            sheen,
-            startCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            startRadius: 0,
-            endCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            endRadius: tileRect.width * 0.72,
-            options: []
-        )
-    }
-
-    // Inner matte instrument display card
-    let cardW = tileRect.width * 0.74
-    let cardH = tileRect.height * 0.56
-    let cardRect = CGRect(x: tileRect.midX - cardW * 0.5, y: tileRect.midY - cardH * 0.48, width: cardW, height: cardH)
-    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: s * 0.055, cornerHeight: s * 0.055, transform: nil)
-
-    cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -s * 0.012), blur: s * 0.025, color: rgba(0x090E11, alpha: 0.48).cgColor)
-    cg.addPath(cardPath)
-    cg.setFillColor(rgba(0x161D21).cgColor)
+    // 45-degree flat cast shadow
+    let shadowPath = CGMutablePath()
+    shadowPath.addLines(between: [
+        pt(21, 74), pt(79, 26), pt(109, 56), pt(51, 104)
+    ])
+    shadowPath.closeSubpath()
+    cg.addPath(shadowPath)
+    cg.setFillColor(rgba(0x1D2C2E).cgColor)
     cg.fillPath()
-    cg.restoreGState()
+
+    // Matte instrument display card (#1E2C2E)
+    let cardRect = rect(20, 25, 60, 50)
+    let cardR = unit(6)
+    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cardR, cornerHeight: cardR, transform: nil)
+    cg.addPath(cardPath)
+    cg.setFillColor(rgba(0x1E2C2E).cgColor)
+    cg.fillPath()
 
     cg.saveGState()
     cg.addPath(cardPath)
     cg.clip()
 
-    // Subtle horizontal telemetry gridlines
-    cg.setStrokeColor(rgba(0x52646D, alpha: 0.34).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.008))
-    for frac in [0.25, 0.50, 0.75] as [CGFloat] {
-        let y = cardRect.minY + cardRect.height * frac
-        cg.move(to: CGPoint(x: cardRect.minX + cardW * 0.07, y: y))
-        cg.addLine(to: CGPoint(x: cardRect.maxX - cardW * 0.07, y: y))
-    }
-    cg.strokePath()
+    // Top chrome strip
+    cg.setFillColor(rgba(0x3E585B).cgColor)
+    cg.fill(rect(20, 25, 60, 11))
 
-    // Secondary aqua curve (network throughput baseline)
-    let basePts: [(CGFloat, CGFloat)] = [
-        (0.06, 0.24), (0.20, 0.28), (0.34, 0.22), (0.50, 0.36),
-        (0.64, 0.29), (0.78, 0.40), (0.94, 0.31)
-    ]
-    let baseLine = CGMutablePath()
-    for (idx, pt) in basePts.enumerated() {
-        let p = CGPoint(x: cardRect.minX + cardW * pt.0, y: cardRect.minY + cardH * pt.1)
-        if idx == 0 { baseLine.move(to: p) } else { baseLine.addLine(to: p) }
-    }
-    cg.addPath(baseLine)
-    cg.setStrokeColor(rgba(0x7FBBB3, alpha: 0.72).cgColor)
-    cg.setLineWidth(max(1.4, s * 0.022))
-    cg.setLineCap(.round)
-    cg.setLineJoin(.round)
-    cg.strokePath()
-
-    // Primary pulse waveform (Activity Monitor heartbeat)
-    let pulsePts: [(CGFloat, CGFloat)] = [
-        (0.06, 0.48), (0.24, 0.48), (0.32, 0.62), (0.40, 0.26),
-        (0.50, 0.80), (0.59, 0.34), (0.67, 0.56), (0.75, 0.48), (0.94, 0.48)
-    ]
-    let pulseLine = CGMutablePath()
-    for (idx, pt) in pulsePts.enumerated() {
-        let p = CGPoint(x: cardRect.minX + cardW * pt.0, y: cardRect.minY + cardH * pt.1)
-        if idx == 0 { pulseLine.move(to: p) } else { pulseLine.addLine(to: p) }
-    }
-
-    // Soft glow under pulse
-    cg.saveGState()
-    cg.setShadow(offset: .zero, blur: s * 0.032, color: rgba(0xA7C080, alpha: 0.75).cgColor)
-    cg.addPath(pulseLine)
-    cg.setStrokeColor(rgba(0xA7C080).cgColor)
-    cg.setLineWidth(max(1.1, s * 0.038))
-    cg.setLineCap(.round)
-    cg.setLineJoin(.round)
-    cg.strokePath()
-    cg.restoreGState()
-
-    cg.restoreGState() // end card clip
-
-    // Card inner border
-    cg.addPath(cardPath)
-    cg.setStrokeColor(rgba(0x83C092, alpha: 0.28).cgColor)
-    cg.setLineWidth(max(0.75, s * 0.01))
-    cg.strokePath()
-
-    // Live indicator dots above display (omitted at <=32px to avoid bleeding outside the squircle)
+    // Flat status dots (omitted at <=32px to avoid visual clutter)
     if size >= 64 {
-        let dotR = max(1.2, s * 0.022)
-        let dotY = cardRect.maxY + tileRect.height * 0.065
-        let dotStartX = cardRect.minX + dotR * 1.4
-        let dotColors: [UInt32] = [0xA7C080, 0x7FBBB3, 0xDBBC7F]
-        for (i, hex) in dotColors.enumerated() {
-            let cx = dotStartX + CGFloat(i) * (dotR * 3.1)
-            cg.setFillColor(rgba(hex, alpha: i == 0 ? 0.96 : 0.72).cgColor)
-            cg.fillEllipse(in: CGRect(x: cx - dotR, y: dotY - dotR, width: dotR * 2, height: dotR * 2))
+        let dotR = unit(2.2)
+        let dots: [(CGFloat, UInt32)] = [
+            (28, 0xE07A5F),
+            (35, 0xE2B866),
+            (42, 0x8DC288)
+        ]
+        for (sx, hex) in dots {
+            let c = pt(sx, 30.5)
+            cg.setFillColor(rgba(hex).cgColor)
+            cg.fillEllipse(in: CGRect(x: c.x - dotR, y: c.y - dotR, width: dotR * 2, height: dotR * 2))
         }
     }
 
-    // Squircle bevel highlight
-    let bevelInset = max(0.75, s * 0.008)
-    let innerRect = tileRect.insetBy(dx: bevelInset, dy: bevelInset)
-    cg.addPath(continuousSquircle(in: innerRect, cornerRadius: innerRect.width * 0.2237))
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.22).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.012))
+    // Flat stepped telemetry bars (#3D6962)
+    let barR = unit(1.5)
+    let stepBars: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+        (26, 62, 7, 7),
+        (36, 57, 7, 12),
+        (46, 60, 7, 9),
+        (56, 55, 7, 14),
+        (66, 59, 7, 10)
+    ]
+    cg.setFillColor(rgba(0x3D6962).cgColor)
+    for (sx, sy, sw, sh) in stepBars {
+        cg.addPath(CGPath(roundedRect: rect(sx, sy, sw, sh), cornerWidth: barR, cornerHeight: barR, transform: nil))
+        cg.fillPath()
+    }
+
+    // Crisp solid heartbeat polyline (no shadow/glow)
+    let pulsePath = CGMutablePath()
+    pulsePath.addLines(between: [
+        pt(24, 52), pt(35, 52), pt(41, 44), pt(48, 60),
+        pt(56, 41), pt(63, 54), pt(76, 54)
+    ])
+    cg.addPath(pulsePath)
+    cg.setStrokeColor(rgba(0x98CA8E).cgColor)
+    cg.setLineWidth(size >= 64 ? unit(4.2) : max(1.4, unit(5.6)))
+    cg.setLineCap(.round)
+    cg.setLineJoin(.round)
     cg.strokePath()
 
+    cg.restoreGState()
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()
     return rep
