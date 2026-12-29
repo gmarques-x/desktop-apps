@@ -821,7 +821,7 @@ struct EditorDesignSystemAlignmentTests {
 @Suite("EditorSidebarOpenMode")
 struct EditorSidebarOpenModeTests {
     @MainActor
-    @Test("Pane mode single-click switches active pane in place and double-click or Return opens in a new pane without losing the previous file")
+    @Test("Pane mode single-click switches active pane in place and double-click or Return opens in a new pane while keeping the current pane active")
     func paneModeSingleClickSwitchesAndDoubleClickOpensNewPane() throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("editor-sidebar-pane-\(UUID().uuidString)", isDirectory: true)
@@ -832,10 +832,12 @@ struct EditorSidebarOpenModeTests {
         let bURL = tmp.appendingPathComponent("b.swift")
         let cURL = tmp.appendingPathComponent("c.swift")
         let dURL = tmp.appendingPathComponent("d.swift")
+        let eURL = tmp.appendingPathComponent("e.swift")
         try "let a = 1\n".write(to: aURL, atomically: true, encoding: .utf8)
         try "let b = 2\n".write(to: bURL, atomically: true, encoding: .utf8)
         try "let c = 3\n".write(to: cURL, atomically: true, encoding: .utf8)
         try "let d = 4\n".write(to: dURL, atomically: true, encoding: .utf8)
+        try "let e = 5\n".write(to: eURL, atomically: true, encoding: .utf8)
 
         let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
         try stateStore.save(EditorPersistedState(openFilesInPanes: true))
@@ -845,54 +847,91 @@ struct EditorSidebarOpenModeTests {
         let rowB = EditorVisibleTreeRow(node: EditorFileNode(url: bURL, name: "b.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
         let rowC = EditorVisibleTreeRow(node: EditorFileNode(url: cURL, name: "c.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
         let rowD = EditorVisibleTreeRow(node: EditorFileNode(url: dURL, name: "d.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
-        store.sidebar.visibleRows = [rowA, rowB, rowC, rowD]
+        let rowE = EditorVisibleTreeRow(node: EditorFileNode(url: eURL, name: "e.swift", isDirectory: false), depth: 0, isExpanded: false, isLoading: false, ancestorHasMoreSiblings: [])
+        store.sidebar.visibleRows = [rowA, rowB, rowC, rowD, rowE]
+
+        let pane1ID = store.activePaneID
 
         // Single-clicking through files switches the active pane in place
         store.sidebar.handleSingleClick(on: rowB)
         #expect(store.panes.count == 1)
+        #expect(store.activePaneID == pane1ID)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
 
         store.sidebar.handleSingleClick(on: rowA)
         #expect(store.panes.count == 1)
+        #expect(store.activePaneID == pane1ID)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
 
-        // Realistic mouse double-click (click 1 + click 2 on rowB): restores a.swift in Pane 1 and opens b.swift in Pane 2
+        // Realistic mouse double-click (click 1 + click 2 on rowB): restores a.swift in Pane 1, opens b.swift in Pane 2, and keeps Pane 1 active
+        let focusBeforeDoubleClick = store.activePane.activeTab.editorFocusTrigger
+        store.sidebar.handleSingleClick(on: rowB)
+        let replacedTrigger = store.activePane.activeTab.editorFocusTrigger
+        store.sidebar.handleDoubleClick(on: rowB)
+        #expect(store.panes.count == 2)
+        #expect(store.activePaneID == pane1ID)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.activePane.activeTab.editorFocusTrigger > max(focusBeforeDoubleClick, replacedTrigger))
+        #expect(store.sidebar.selectedFilePath == EditorFileNode.standardize(aURL).path)
+        let pane2 = try #require(store.panes.first { $0.activeTab.fileURL == EditorFileNode.standardize(bURL) })
+        #expect(pane2.id != pane1ID)
+
+        // Double-clicking an already-open file (rowB) while Pane 1 (a.swift) is zoomed restores a.swift, unzooms so Pane 2 is visible, and keeps Pane 1 active
+        store.toggleZoomActivePane()
+        #expect(store.isZoomed == true)
         store.sidebar.handleSingleClick(on: rowB)
         store.sidebar.handleDoubleClick(on: rowB)
         #expect(store.panes.count == 2)
-        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(bURL))
-        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(aURL) })
-
-        // Double-clicking an already-open file (rowA) while Pane 2 (b.swift) is zoomed restores b.swift in Pane 2, focuses a.swift, and unzooms
-        store.toggleZoomActivePane()
-        #expect(store.isZoomed == true)
-        store.sidebar.handleSingleClick(on: rowA)
-        store.sidebar.handleDoubleClick(on: rowA)
-        #expect(store.panes.count == 2)
+        #expect(store.activePaneID == pane1ID)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
         #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(bURL) })
         #expect(store.isZoomed == false)
+        #expect(store.sidebar.selectedFilePath == EditorFileNode.standardize(aURL).path)
 
         // Double-clicking the already-active pane's file does not create an accidental duplicate
         store.sidebar.handleSingleClick(on: rowA)
         store.sidebar.handleDoubleClick(on: rowA)
         #expect(store.panes.count == 2)
+        #expect(store.activePaneID == pane1ID)
 
-        // Keyboard Return on selected file opens in a new pane in Pane mode
+        // Keyboard Return on selected file opens in a new pane in Pane mode while keeping the current pane active
         store.sidebar.selectedRowID = rowC.id
         store.sidebar.activateSelectedRow()
         #expect(store.panes.count == 3)
-        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(cURL))
+        #expect(store.activePaneID == pane1ID)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(cURL) })
+        #expect(store.sidebar.selectedFilePath == EditorFileNode.standardize(aURL).path)
 
-        // Single-clicking when active pane is dirty never clobbers unsaved edits, and a second click does not spawn a 5th pane
-        store.activePane.activeTab.text = "unsaved c edits"
+        // Double-clicking a new file (rowD) when active pane (a.swift) is dirty opens d.swift in a new pane without clobbering edits and keeps Pane 1 active
+        store.activePane.activeTab.text = "unsaved a edits"
         #expect(store.activePane.activeTab.isDirty == true)
         store.sidebar.handleSingleClick(on: rowD)
         #expect(store.panes.count == 4)
         #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(dURL))
-        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(cURL) && $0.activeTab.isDirty })
+        #expect(store.panes.contains { $0.activeTab.fileURL == EditorFileNode.standardize(aURL) && $0.activeTab.isDirty })
         store.sidebar.handleDoubleClick(on: rowD)
         #expect(store.panes.count == 4)
+        #expect(store.activePaneID == pane1ID)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.activePane.activeTab.isDirty == true)
+        #expect(store.sidebar.selectedFilePath == EditorFileNode.standardize(aURL).path)
+
+        // Double-clicking an already-open file (rowB) when active pane (a.swift) is dirty and zoomed unzooms and keeps Pane 1 active
+        store.toggleZoomActivePane()
+        #expect(store.isZoomed == true)
+        store.sidebar.handleSingleClick(on: rowB)
+        store.sidebar.handleDoubleClick(on: rowB)
+        #expect(store.panes.count == 4)
+        #expect(store.activePaneID == pane1ID)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(aURL))
+        #expect(store.isZoomed == false)
+
+        // Standalone single-click on rowE while active pane is dirty still switches to a new pane preserving dirty edits
+        store.sidebar.handleSingleClick(on: rowE)
+        #expect(store.panes.count == 5)
+        #expect(store.activePane.activeTab.fileURL == EditorFileNode.standardize(eURL))
+        #expect(store.panes.contains { $0.id == pane1ID && $0.activeTab.isDirty })
     }
 
     @MainActor

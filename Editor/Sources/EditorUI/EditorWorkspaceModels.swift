@@ -607,14 +607,22 @@ public final class EditorWorkspaceStore {
     @ObservationIgnored private var lastSidebarClickSwap: SidebarClickSwapSnapshot?
     @ObservationIgnored public var workspaceWindowFrameProvider: (() -> CGRect)?
 
-    private struct SidebarClickSwapSnapshot {
-        let rowID: String
-        let paneID: UUID
-        let tabIndex: Int
-        let displacedTab: EditorTabModel
-        let replacedTabID: UUID
-        let previousMarkdownPreviewSession: MarkdownPreviewSession?
-        let timestamp: CFAbsoluteTime
+    private enum SidebarClickSwapSnapshot {
+        case replacedTab(
+            rowID: String,
+            paneID: UUID,
+            tabIndex: Int,
+            displacedTab: EditorTabModel,
+            replacedTabID: UUID,
+            previousMarkdownPreviewSession: MarkdownPreviewSession?,
+            timestamp: CFAbsoluteTime
+        )
+        case switchedPaneFromDirty(
+            rowID: String,
+            previousActivePaneID: UUID,
+            targetPaneID: UUID,
+            timestamp: CFAbsoluteTime
+        )
     }
 
     public func clearSidebarClickSwap() {
@@ -1425,7 +1433,16 @@ public final class EditorWorkspaceStore {
         }
         if activePane.activeTab.isDirty {
             if openFilesInPanes {
+                let previousActivePaneID = activePaneID
                 openFileInNewPane(at: std, focusNewPane: true)
+                if activePaneID != previousActivePaneID {
+                    lastSidebarClickSwap = .switchedPaneFromDirty(
+                        rowID: rowID,
+                        previousActivePaneID: previousActivePaneID,
+                        targetPaneID: activePaneID,
+                        timestamp: CFAbsoluteTimeGetCurrent()
+                    )
+                }
             } else {
                 let tab = makeTabForFile(at: std)
                 activePane.addTab(tab)
@@ -1449,7 +1466,7 @@ public final class EditorWorkspaceStore {
         pane.saveError = nil
 
         if !wasEmptyUntitled {
-            lastSidebarClickSwap = SidebarClickSwapSnapshot(
+            lastSidebarClickSwap = .replacedTab(
                 rowID: rowID,
                 paneID: pane.id,
                 tabIndex: idx,
@@ -1468,26 +1485,44 @@ public final class EditorWorkspaceStore {
         let std = EditorFileNode.standardize(url)
         let doubleClickWindow = max(NSEvent.doubleClickInterval, 0.5) + 0.15
         var carriedTab: EditorTabModel?
+        var replacedFocusTrigger = 0
 
-        if let snap = lastSidebarClickSwap,
-           snap.rowID == rowID,
-           (CFAbsoluteTimeGetCurrent() - snap.timestamp) <= doubleClickWindow,
-           let pane = panes.first(where: { $0.id == snap.paneID }),
-           snap.tabIndex < pane.tabs.count,
-           pane.tabs[snap.tabIndex].id == snap.replacedTabID,
-           !pane.tabs[snap.tabIndex].isDirty {
-            carriedTab = pane.tabs[snap.tabIndex]
-            pane.tabs[snap.tabIndex] = snap.displacedTab
-            pane.activeTabID = snap.displacedTab.id
-            if !openFilesInPanes,
-               markdownPreviewSession == nil,
-               let prevPreview = snap.previousMarkdownPreviewSession,
-               prevPreview.sourcePaneID == pane.id,
-               snap.displacedTab.isMarkdown {
-                markdownPreviewSession = prevPreview
+        if let snap = lastSidebarClickSwap {
+            lastSidebarClickSwap = nil
+            switch snap {
+            case let .switchedPaneFromDirty(snapRowID, previousActivePaneID, targetPaneID, timestamp):
+                if openFilesInPanes,
+                   snapRowID == rowID,
+                   (CFAbsoluteTimeGetCurrent() - timestamp) <= doubleClickWindow,
+                   activePaneID == targetPaneID,
+                   panes.contains(where: { $0.id == previousActivePaneID }) {
+                    activePaneID = previousActivePaneID
+                    activePane.activeTab.editorFocusTrigger &+= 1
+                    return
+                }
+            case let .replacedTab(snapRowID, paneID, tabIndex, displacedTab, replacedTabID, previousMarkdownPreviewSession, timestamp):
+                if snapRowID == rowID,
+                   (CFAbsoluteTimeGetCurrent() - timestamp) <= doubleClickWindow,
+                   paneID == activePaneID,
+                   let pane = panes.first(where: { $0.id == paneID }),
+                   tabIndex < pane.tabs.count,
+                   pane.tabs[tabIndex].id == replacedTabID,
+                   !pane.tabs[tabIndex].isDirty {
+                    let replaced = pane.tabs[tabIndex]
+                    replacedFocusTrigger = replaced.editorFocusTrigger
+                    carriedTab = replaced
+                    pane.tabs[tabIndex] = displacedTab
+                    pane.activeTabID = displacedTab.id
+                    if !openFilesInPanes,
+                       markdownPreviewSession == nil,
+                       let prevPreview = previousMarkdownPreviewSession,
+                       prevPreview.sourcePaneID == pane.id,
+                       displacedTab.isMarkdown {
+                        markdownPreviewSession = prevPreview
+                    }
+                }
             }
         }
-        lastSidebarClickSwap = nil
 
         if openFilesInPanes {
             if isMarkdownPreviewOpen {
@@ -1500,13 +1535,10 @@ public final class EditorWorkspaceStore {
                         animation: DotfilesMotion.springStandard
                     ) {
                         zoomedPaneID = nil
-                        activePaneID = existingPane.id
                     }
-                } else {
-                    activePaneID = existingPane.id
                 }
-                existingPane.activeTab.editorFocusTrigger &+= 1
-                sidebar.revealFile(at: std)
+                activePane.activeTab.editorFocusTrigger = max(activePane.activeTab.editorFocusTrigger, replacedFocusTrigger) &+ 1
+                syncSidebarToActiveFile()
                 return
             }
             if panes.count == 1,
@@ -1519,17 +1551,17 @@ public final class EditorWorkspaceStore {
             }
             let tab = carriedTab ?? makeTabForFile(at: std)
             let newPane = EditorPaneModel(initialTab: tab, store: self)
+            let currentActivePaneID = activePane.id
             DotfilesMotion.withReducedMotion(
                 DotfilesMotion.systemReduceMotion,
                 animation: DotfilesMotion.springStandard
             ) {
                 zoomedPaneID = nil
                 panes.append(newPane)
-                rootNode = rootNode.splitting(paneID: activePane.id, axis: .horizontal, newPaneID: newPane.id)
-                activePaneID = newPane.id
+                rootNode = rootNode.splitting(paneID: currentActivePaneID, axis: .horizontal, newPaneID: newPane.id)
             }
-            tab.editorFocusTrigger &+= 1
-            sidebar.revealFile(at: std)
+            activePane.activeTab.editorFocusTrigger = max(activePane.activeTab.editorFocusTrigger, replacedFocusTrigger) &+ 1
+            syncSidebarToActiveFile()
         } else {
             if let existing = activePane.tabs.first(where: { $0.fileURL == std }) {
                 activePane.selectTab(id: existing.id)
