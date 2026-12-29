@@ -1,6 +1,36 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import NotesCore
+
+func makeTestImageData(typeIdentifier: String) -> Data {
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+    guard let ctx = CGContext(
+        data: nil,
+        width: 2,
+        height: 2,
+        bitsPerComponent: 8,
+        bytesPerRow: 8,
+        space: colorSpace,
+        bitmapInfo: bitmapInfo.rawValue
+    ) else {
+        fatalError("Failed to create CGContext")
+    }
+    ctx.setFillColor(CGColor(red: 0.25, green: 0.65, blue: 0.45, alpha: 1.0))
+    ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+    guard let cgImage = ctx.makeImage(),
+          let mutable = CFDataCreateMutable(nil, 0),
+          let dest = CGImageDestinationCreateWithData(mutable, typeIdentifier as CFString, 1, nil) else {
+        fatalError("Failed to create CGImageDestination for \(typeIdentifier)")
+    }
+    CGImageDestinationAddImage(dest, cgImage, nil)
+    guard CGImageDestinationFinalize(dest) else {
+        fatalError("Failed to finalize image for \(typeIdentifier)")
+    }
+    return mutable as Data
+}
 
 @Suite("NotesLibraryStore")
 struct NotesLibraryStoreTests {
@@ -192,5 +222,108 @@ struct NotesLibraryStoreTests {
         #expect(refs.count == 1)
         let diagURL = book.chapters[0].url.appendingPathComponent(refs[0])
         #expect(FileManager.default.fileExists(atPath: diagURL.path))
+    }
+
+    @Test("saveInlineImage and importInlineImage deduplicate slugs, preserve format, and reject corrupt/unsupported files")
+    func testSaveAndImportInlineImages() throws {
+        let (store, root) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let book = try store.createBook(named: "Work")
+        let ch = try store.createChapter(named: "Design", in: book.url)
+        let page = try store.createPage(named: "Specs", in: ch.url)
+        let pngData = makeTestImageData(typeIdentifier: "public.png")
+        let jpegData = makeTestImageData(typeIdentifier: "public.jpeg")
+
+        let first = try store.saveInlineImage(data: pngData, preferredName: "Pasted Image!", fileExtension: "PNG", forPageAt: page.url)
+        let second = try store.saveInlineImage(data: pngData, preferredName: "Pasted Image!", fileExtension: "png", forPageAt: page.url)
+        #expect(first.relativePath == "assets/pasted-image.png")
+        #expect(second.relativePath == "assets/pasted-image-2.png")
+        #expect(try Data(contentsOf: first.url) == pngData)
+        #expect(try Data(contentsOf: second.url) == pngData)
+
+        // Import preserves exact JPEG bytes and extension.
+        let srcJpg = root.appendingPathComponent("Hero Shot.JPEG")
+        try jpegData.write(to: srcJpg)
+        let imported = try store.importInlineImage(from: srcJpg, forPageAt: page.url)
+        #expect(imported.relativePath == "assets/hero-shot.jpeg")
+        #expect(try Data(contentsOf: imported.url) == jpegData)
+
+        // Rejects unsupported extension.
+        let txtFile = root.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: txtFile)
+        #expect(throws: NotesLibraryError.self) {
+            _ = try store.importInlineImage(from: txtFile, forPageAt: page.url)
+        }
+
+        // Rejects corrupted/fake-extension image without writing into assets/.
+        let fakePng = root.appendingPathComponent("fake.png")
+        try Data("not really a png".utf8).write(to: fakePng)
+        #expect(throws: NotesLibraryError.self) {
+            _ = try store.importInlineImage(from: fakePng, forPageAt: page.url)
+        }
+        let fakeDst = ch.url.appendingPathComponent("assets/fake.png")
+        #expect(!FileManager.default.fileExists(atPath: fakeDst.path))
+    }
+
+    @Test("Mixed diagram + image assets duplicate, move across chapters, and respect shared/exclusive delete rules")
+    func testMixedDiagramAndImageAssetLifecycle() throws {
+        let (store, root) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let book = try store.createBook(named: "Projects")
+        let src = try store.createChapter(named: "Src", in: book.url)
+        let dst = try store.createChapter(named: "Dst", in: book.url)
+        let pngData = makeTestImageData(typeIdentifier: "public.png")
+        let jpgData = makeTestImageData(typeIdentifier: "public.jpeg")
+
+        let p1 = try store.createPage(named: "Main", in: src.url)
+        let diag = try store.createInlineDiagram(title: "Arch", forPageAt: p1.url)
+        let exclusiveImg = try store.saveInlineImage(data: pngData, preferredName: "screen", fileExtension: "png", forPageAt: p1.url)
+        let sharedImg = try store.saveInlineImage(data: jpgData, preferredName: "shared", fileExtension: "jpg", forPageAt: p1.url)
+        let outside = root.appendingPathComponent("outside.png")
+        try pngData.write(to: outside)
+
+        let body = """
+        ![Arch](\(diag.relativePath))
+
+        ![Screen](\(exclusiveImg.relativePath))
+
+        ![Shared](\(sharedImg.relativePath))
+
+        ![Escape](../../outside.png)
+        """
+        try Data(body.utf8).write(to: p1.url, options: .atomic)
+        _ = try store.createPage(named: "Sibling", in: src.url, initialContent: "![Shared](\(sharedImg.relativePath))")
+
+        // Duplicate clones all 3 safe assets preserving each extension (.diagram.json, .png, .jpg).
+        let copy = try store.duplicatePage(at: p1.url)
+        let copyRaw = try String(contentsOf: copy.url, encoding: .utf8)
+        let copyRefs = MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: copyRaw)
+        #expect(copyRefs.count == 3)
+        #expect(copyRefs.contains { $0.hasSuffix(".diagram.json") && $0 != diag.relativePath })
+        #expect(copyRefs.contains { $0.hasSuffix(".png") && $0 != exclusiveImg.relativePath })
+        #expect(copyRefs.contains { $0.hasSuffix(".jpg") && $0 != sharedImg.relativePath })
+        for ref in copyRefs {
+            #expect(FileManager.default.fileExists(atPath: src.url.appendingPathComponent(ref).path))
+        }
+
+        // Move p1 to dst migrates exclusive diagram + exclusive png, copies shared jpg.
+        let movedURL = try store.moveItem(at: p1.url, toParent: dst.url)
+        #expect(!FileManager.default.fileExists(atPath: diag.url.path))
+        #expect(!FileManager.default.fileExists(atPath: exclusiveImg.url.path))
+        #expect(FileManager.default.fileExists(atPath: sharedImg.url.path))
+        #expect(FileManager.default.fileExists(atPath: dst.url.appendingPathComponent(diag.relativePath).path))
+        #expect(FileManager.default.fileExists(atPath: dst.url.appendingPathComponent(exclusiveImg.relativePath).path))
+        #expect(FileManager.default.fileExists(atPath: dst.url.appendingPathComponent(sharedImg.relativePath).path))
+
+        // Delete moved page removes its 3 now-exclusive assets in dst without touching outside.png or src's sharedImg.
+        let counts = store.sharedAssetCount(whenDeletingPageAt: movedURL)
+        #expect(counts.exclusiveAssets.count == 3)
+        #expect(counts.sharedAssets.isEmpty)
+        let removed = try store.deleteItem(at: movedURL)
+        #expect(removed == 3)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+        #expect(FileManager.default.fileExists(atPath: sharedImg.url.path))
     }
 }

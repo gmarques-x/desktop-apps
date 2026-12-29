@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 public enum NotesLibraryError: LocalizedError, Equatable, Sendable {
     case invalidName
@@ -6,6 +7,7 @@ public enum NotesLibraryError: LocalizedError, Equatable, Sendable {
     case notFound(String)
     case ioFailed(String)
     case corruptDiagram(String)
+    case unsupportedImage(String)
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +21,8 @@ public enum NotesLibraryError: LocalizedError, Equatable, Sendable {
             return message
         case let .corruptDiagram(message):
             return "Could not read diagram: \(message)"
+        case let .unsupportedImage(message):
+            return "Unsupported or invalid image: \(message)"
         }
     }
 }
@@ -180,6 +184,69 @@ public final class NotesLibraryStore: @unchecked Sendable {
         return (diagURL.standardizedFileURL, "\(Self.assetsFolderName)/\(fileName)")
     }
 
+    public static func isValidImageData(_ data: Data) -> Bool {
+        guard !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return false
+        }
+        return CGImageSourceGetCount(source) > 0
+    }
+
+    public func saveInlineImage(
+        data: Data,
+        preferredName: String = "pasted-image",
+        fileExtension: String = "png",
+        forPageAt pageURL: URL
+    ) throws -> (url: URL, relativePath: String) {
+        guard let normalizedExt = Self.normalizedImageExtension(fileExtension) else {
+            throw NotesLibraryError.unsupportedImage("Unsupported image format “\(fileExtension)”.")
+        }
+        guard Self.isValidImageData(data) else {
+            throw NotesLibraryError.unsupportedImage("File does not contain valid image data.")
+        }
+        let chapterURL = pageURL.deletingLastPathComponent()
+        let assetsURL = chapterURL.appendingPathComponent(Self.assetsFolderName, isDirectory: true)
+        try fileManager.createDirectory(at: assetsURL, withIntermediateDirectories: true)
+
+        let slug = Self.slugify(preferredName, fallback: "pasted-image")
+        let targetURL = uniqueAssetFileURL(baseName: slug, ext: ".\(normalizedExt)", in: assetsURL)
+        do {
+            try data.write(to: targetURL, options: .atomic)
+        } catch {
+            throw NotesLibraryError.ioFailed("Failed to save image \(targetURL.lastPathComponent): \(error.localizedDescription)")
+        }
+        return (targetURL.standardizedFileURL, "\(Self.assetsFolderName)/\(targetURL.lastPathComponent)")
+    }
+
+    public func importInlineImage(
+        from sourceURL: URL,
+        forPageAt pageURL: URL
+    ) throws -> (url: URL, relativePath: String) {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: sourceURL.path, isDirectory: &isDir) else {
+            throw NotesLibraryError.notFound(sourceURL.path)
+        }
+        guard !isDir.boolValue else {
+            throw NotesLibraryError.unsupportedImage("Cannot import a directory as an image.")
+        }
+        guard let ext = Self.normalizedImageExtension(sourceURL.pathExtension) else {
+            throw NotesLibraryError.unsupportedImage("Unsupported image format “\(sourceURL.pathExtension)”.")
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: sourceURL)
+        } catch {
+            throw NotesLibraryError.ioFailed("Failed to read \(sourceURL.lastPathComponent): \(error.localizedDescription)")
+        }
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        return try saveInlineImage(
+            data: data,
+            preferredName: stem.isEmpty ? "pasted-image" : stem,
+            fileExtension: ext,
+            forPageAt: pageURL
+        )
+    }
+
     public func createStarterBook() throws -> NotesBookEntry {
         let book = try createBook(named: "Projects", icon: "folder")
         let chapter = try createChapter(named: "Getting Started", in: book.url, icon: "sparkles")
@@ -285,8 +352,22 @@ public final class NotesLibraryStore: @unchecked Sendable {
 
     // MARK: - Duplicate / Move / Delete / Reorder
 
-    public static func validatedInlineAssetURL(relativePath: String, inChapter chapterURL: URL) -> URL? {
+    public static func validatedInlineDiagramURL(relativePath: String, inChapter chapterURL: URL) -> URL? {
         guard MarkdownBlockCodec.isSafeAssetRelativePath(relativePath) else { return nil }
+        return containedAssetURL(relativePath: relativePath, inChapter: chapterURL)
+    }
+
+    public static func validatedInlineImageURL(relativePath: String, inChapter chapterURL: URL) -> URL? {
+        guard MarkdownBlockCodec.isSafeImageRelativePath(relativePath) else { return nil }
+        return containedAssetURL(relativePath: relativePath, inChapter: chapterURL)
+    }
+
+    public static func validatedInlineAssetURL(relativePath: String, inChapter chapterURL: URL) -> URL? {
+        guard MarkdownBlockCodec.isSafeInlineAssetRelativePath(relativePath) else { return nil }
+        return containedAssetURL(relativePath: relativePath, inChapter: chapterURL)
+    }
+
+    private static func containedAssetURL(relativePath: String, inChapter chapterURL: URL) -> URL? {
         let assetsDir = chapterURL.appendingPathComponent(assetsFolderName, isDirectory: true).standardizedFileURL
         let candidate = chapterURL.appendingPathComponent(relativePath).standardizedFileURL
         let prefix = assetsDir.path.hasSuffix("/") ? assetsDir.path : assetsDir.path + "/"
@@ -310,18 +391,20 @@ public final class NotesLibraryStore: @unchecked Sendable {
         }
 
         var content = try String(contentsOf: url, encoding: .utf8)
-        let refs = MarkdownBlockCodec.referencedDiagramRelativePaths(in: content)
+        let refs = MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: content)
         if !refs.isEmpty {
             let assetsURL = parent.appendingPathComponent(Self.assetsFolderName, isDirectory: true)
             try fileManager.createDirectory(at: assetsURL, withIntermediateDirectories: true)
             for relPath in refs {
                 guard let srcAsset = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: parent),
                       fileManager.fileExists(atPath: srcAsset.path) else { continue }
-                let assetBase = Self.displayTitle(for: srcAsset)
-                let dstAsset = uniqueFileURL(baseName: "\(assetBase)-copy", ext: Self.diagramExtension, in: assetsURL)
+                let (assetStem, assetExt) = Self.assetStemAndExtension(for: srcAsset)
+                let dstAsset = assetExt == Self.diagramExtension
+                    ? uniqueFileURL(baseName: "\(assetStem)-copy", ext: assetExt, in: assetsURL)
+                    : uniqueAssetFileURL(baseName: "\(assetStem)-copy", ext: assetExt, in: assetsURL)
                 try fileManager.copyItem(at: srcAsset, to: dstAsset)
                 let newRel = "\(Self.assetsFolderName)/\(dstAsset.lastPathComponent)"
-                content = MarkdownBlockCodec.rewritingDiagramLink(in: content, from: relPath, to: newRel)
+                content = MarkdownBlockCodec.rewritingInlineAssetLink(in: content, from: relPath, to: newRel)
             }
         }
         try Data(content.utf8).write(to: copyURL, options: .atomic)
@@ -350,7 +433,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
 
             if !isDiagram, let raw = try? String(contentsOf: url, encoding: .utf8) {
                 var content = raw
-                let refs = MarkdownBlockCodec.referencedDiagramRelativePaths(in: raw)
+                let refs = MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: raw)
                 if !refs.isEmpty {
                     let otherRefs = referencedAssetsByOtherPages(in: srcParent, excluding: url)
                     let dstAssets = dstParent.appendingPathComponent(Self.assetsFolderName, isDirectory: true)
@@ -362,7 +445,10 @@ public final class NotesLibraryStore: @unchecked Sendable {
                               fileManager.fileExists(atPath: srcAsset.path) else { continue }
                         let finalDst: URL
                         if fileManager.fileExists(atPath: desiredDst.path) {
-                            finalDst = uniqueFileURL(baseName: Self.displayTitle(for: srcAsset), ext: Self.diagramExtension, in: dstAssets)
+                            let (assetStem, assetExt) = Self.assetStemAndExtension(for: srcAsset)
+                            finalDst = assetExt == Self.diagramExtension
+                                ? uniqueFileURL(baseName: assetStem, ext: assetExt, in: dstAssets)
+                                : uniqueAssetFileURL(baseName: assetStem, ext: assetExt, in: dstAssets)
                         } else {
                             finalDst = desiredDst
                         }
@@ -374,7 +460,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
                         }
                         let newRel = "\(Self.assetsFolderName)/\(finalDst.lastPathComponent)"
                         if newRel != relPath {
-                            content = MarkdownBlockCodec.rewritingDiagramLink(in: content, from: relPath, to: newRel)
+                            content = MarkdownBlockCodec.rewritingInlineAssetLink(in: content, from: relPath, to: newRel)
                         }
                     }
                     try Data(content.utf8).write(to: targetURL, options: .atomic)
@@ -394,7 +480,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
     public func sharedAssetCount(whenDeletingPageAt pageURL: URL) -> (exclusiveAssets: [URL], sharedAssets: [URL]) {
         let chapterURL = pageURL.deletingLastPathComponent()
         guard let raw = try? String(contentsOf: pageURL, encoding: .utf8) else { return ([], []) }
-        let refs = MarkdownBlockCodec.referencedDiagramRelativePaths(in: raw)
+        let refs = MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: raw)
         let otherRefs = referencedAssetsByOtherPages(in: chapterURL, excluding: pageURL)
 
         var exclusive: [URL] = []
@@ -514,7 +600,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
         return name
     }
 
-    public static func slugify(_ raw: String) -> String {
+    public static func slugify(_ raw: String, fallback: String = "diagram") -> String {
         let lower = raw.lowercased()
         let allowed = lower.map { ch -> Character in
             ch.isLetter || ch.isNumber ? ch : "-"
@@ -523,7 +609,19 @@ public final class NotesLibraryStore: @unchecked Sendable {
             .components(separatedBy: "-")
             .filter { !$0.isEmpty }
             .joined(separator: "-")
-        return collapsed.isEmpty ? "diagram" : collapsed
+        return collapsed.isEmpty ? fallback : collapsed
+    }
+
+    private static func assetStemAndExtension(for assetURL: URL) -> (stem: String, ext: String) {
+        let name = assetURL.lastPathComponent
+        if name.lowercased().hasSuffix(Self.diagramExtension) {
+            return (String(name.dropLast(Self.diagramExtension.count)), Self.diagramExtension)
+        }
+        let ext = assetURL.pathExtension
+        if !ext.isEmpty {
+            return (assetURL.deletingPathExtension().lastPathComponent, ".\(ext.lowercased())")
+        }
+        return (name, "")
     }
 
     private func renameDirectory(at url: URL, to newName: String) throws -> URL {
@@ -605,6 +703,16 @@ public final class NotesLibraryStore: @unchecked Sendable {
         return candidate
     }
 
+    private func uniqueAssetFileURL(baseName: String, ext: String, in parent: URL) -> URL {
+        var candidate = parent.appendingPathComponent("\(baseName)\(ext)")
+        var counter = 2
+        while fileManager.fileExists(atPath: candidate.path) {
+            candidate = parent.appendingPathComponent("\(baseName)-\(counter)\(ext)")
+            counter += 1
+        }
+        return candidate
+    }
+
     private func referencedAssetsByOtherPages(in chapterURL: URL, excluding pageURL: URL) -> Set<String> {
         let excluded = pageURL.standardizedFileURL
         guard let urls = try? fileManager.contentsOfDirectory(
@@ -617,7 +725,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
         var refs: Set<String> = []
         for url in urls where url.standardizedFileURL != excluded && url.lastPathComponent.lowercased().hasSuffix(".md") {
             if let text = try? String(contentsOf: url, encoding: .utf8) {
-                refs.formUnion(MarkdownBlockCodec.referencedDiagramRelativePaths(in: text))
+                refs.formUnion(MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: text))
             }
         }
         return refs
