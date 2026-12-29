@@ -186,10 +186,12 @@ public final class NotesLibraryStore: @unchecked Sendable {
 
     public static func isValidImageData(_ data: Data) -> Bool {
         guard !data.isEmpty,
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
             return false
         }
-        return CGImageSourceGetCount(source) > 0
+        return true
     }
 
     public func saveInlineImage(
@@ -375,6 +377,24 @@ public final class NotesLibraryStore: @unchecked Sendable {
               candidate.deletingLastPathComponent() == assetsDir else {
             return nil
         }
+
+        // Reject symbolic links on either the assets folder or the target asset file.
+        if (try? assetsDir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+            || (try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            return nil
+        }
+
+        // Verify symlink-resolved containment so neither ancestor nor leaf symlinks escape assets/.
+        let resolvedChapter = chapterURL.resolvingSymlinksInPath().standardizedFileURL
+        let resolvedAssets = assetsDir.resolvingSymlinksInPath().standardizedFileURL
+        let resolvedCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL
+        let chapterPrefix = resolvedChapter.path.hasSuffix("/") ? resolvedChapter.path : resolvedChapter.path + "/"
+        let resolvedAssetsPrefix = resolvedAssets.path.hasSuffix("/") ? resolvedAssets.path : resolvedAssets.path + "/"
+        guard resolvedAssets.path.hasPrefix(chapterPrefix),
+              resolvedCandidate.path.hasPrefix(resolvedAssetsPrefix),
+              resolvedCandidate.deletingLastPathComponent() == resolvedAssets else {
+            return nil
+        }
         return candidate
     }
 
@@ -439,32 +459,47 @@ public final class NotesLibraryStore: @unchecked Sendable {
                     let dstAssets = dstParent.appendingPathComponent(Self.assetsFolderName, isDirectory: true)
                     try fileManager.createDirectory(at: dstAssets, withIntermediateDirectories: true)
 
-                    for relPath in refs {
-                        guard let srcAsset = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: srcParent),
-                              let desiredDst = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: dstParent),
-                              fileManager.fileExists(atPath: srcAsset.path) else { continue }
-                        let finalDst: URL
-                        if fileManager.fileExists(atPath: desiredDst.path) {
-                            let (assetStem, assetExt) = Self.assetStemAndExtension(for: srcAsset)
-                            finalDst = assetExt == Self.diagramExtension
-                                ? uniqueFileURL(baseName: assetStem, ext: assetExt, in: dstAssets)
-                                : uniqueAssetFileURL(baseName: assetStem, ext: assetExt, in: dstAssets)
-                        } else {
-                            finalDst = desiredDst
-                        }
+                    var copiedDstAssets: [URL] = []
+                    var exclusiveSrcToRemove: [URL] = []
+                    do {
+                        for relPath in refs {
+                            guard let srcAsset = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: srcParent),
+                                  let desiredDst = Self.validatedInlineAssetURL(relativePath: relPath, inChapter: dstParent),
+                                  fileManager.fileExists(atPath: srcAsset.path) else { continue }
+                            let finalDst: URL
+                            if fileManager.fileExists(atPath: desiredDst.path) {
+                                let (assetStem, assetExt) = Self.assetStemAndExtension(for: srcAsset)
+                                finalDst = assetExt == Self.diagramExtension
+                                    ? uniqueFileURL(baseName: assetStem, ext: assetExt, in: dstAssets)
+                                    : uniqueAssetFileURL(baseName: assetStem, ext: assetExt, in: dstAssets)
+                            } else {
+                                finalDst = desiredDst
+                            }
 
-                        if otherRefs.contains(relPath) {
+                            // Always copy into destination first so source stays intact if a later asset or page write fails.
                             try fileManager.copyItem(at: srcAsset, to: finalDst)
-                        } else {
-                            try fileManager.moveItem(at: srcAsset, to: finalDst)
+                            copiedDstAssets.append(finalDst)
+                            if !otherRefs.contains(relPath.lowercased()) {
+                                exclusiveSrcToRemove.append(srcAsset)
+                            }
+                            let newRel = "\(Self.assetsFolderName)/\(finalDst.lastPathComponent)"
+                            if newRel != relPath {
+                                content = MarkdownBlockCodec.rewritingInlineAssetLink(in: content, from: relPath, to: newRel)
+                            }
                         }
-                        let newRel = "\(Self.assetsFolderName)/\(finalDst.lastPathComponent)"
-                        if newRel != relPath {
-                            content = MarkdownBlockCodec.rewritingInlineAssetLink(in: content, from: relPath, to: newRel)
+                        try Data(content.utf8).write(to: targetURL, options: .atomic)
+                    } catch {
+                        for dstAsset in copiedDstAssets {
+                            try? fileManager.removeItem(at: dstAsset)
                         }
+                        throw error
                     }
-                    try Data(content.utf8).write(to: targetURL, options: .atomic)
+
+                    // Destination page and all assets are safely on disk; now remove old page and exclusive source assets.
                     try fileManager.removeItem(at: url)
+                    for srcAsset in exclusiveSrcToRemove {
+                        try? fileManager.removeItem(at: srcAsset)
+                    }
                 } else {
                     try fileManager.moveItem(at: url, to: targetURL)
                 }
@@ -488,7 +523,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
         for rel in refs {
             guard let assetURL = Self.validatedInlineAssetURL(relativePath: rel, inChapter: chapterURL),
                   fileManager.fileExists(atPath: assetURL.path) else { continue }
-            if otherRefs.contains(rel) {
+            if otherRefs.contains(rel.lowercased()) {
                 shared.append(assetURL)
             } else {
                 exclusive.append(assetURL)
@@ -725,7 +760,9 @@ public final class NotesLibraryStore: @unchecked Sendable {
         var refs: Set<String> = []
         for url in urls where url.standardizedFileURL != excluded && url.lastPathComponent.lowercased().hasSuffix(".md") {
             if let text = try? String(contentsOf: url, encoding: .utf8) {
-                refs.formUnion(MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: text))
+                refs.formUnion(
+                    MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: text).map { $0.lowercased() }
+                )
             }
         }
         return refs

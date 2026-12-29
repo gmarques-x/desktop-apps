@@ -27,6 +27,18 @@ public final class PageEditorViewModel {
 
     public init() {}
 
+    public var canAcceptEditorPaste: Bool {
+        lightboxImage == nil && !linkPromptVisible
+    }
+
+    public static func canCommitImages(
+        forPageURL pageURL: URL,
+        selectedPageURL: URL?,
+        hasActiveDocument: Bool
+    ) -> Bool {
+        hasActiveDocument && selectedPageURL == pageURL
+    }
+
     public func requestFocus(blockID: UUID, caret: BlockCaretTarget = .end) {
         selectedBlockIDs.removeAll()
         focusedBlockID = blockID
@@ -97,6 +109,7 @@ public final class PageEditorViewModel {
             selectedBlockIDs.removeAll()
             slashQuery = nil
             slashBlockID = nil
+            draggingBlockID = nil
             linkPromptVisible = false
             lightboxImage = nil
         } else if titleDraft != title {
@@ -393,18 +406,23 @@ public struct PageEditorView: View {
                                         store.openMaximizedDiagram(url: diagURL, title: diagTitle, returnToPageURL: pageURL)
                                     },
                                     onPasteImages: { sources in
+                                        guard vm.canAcceptEditorPaste else { return }
                                         _ = insertImages(sources, targetBlockID: block.id)
                                     },
                                     onZoomImage: { imageURL, alt in
+                                        NSApp.keyWindow?.makeFirstResponder(nil)
                                         vm.lightboxImage = (url: imageURL, alt: alt)
                                     },
                                     onCopyImage: { imageURL in
                                         if NotesImagePasteboard.copyImage(at: imageURL) {
                                             store.showToast("Copied image")
+                                        } else {
+                                            store.showToast("Could not copy image", isWarning: true)
                                         }
                                     },
-                                    onDropImageURLs: { urls in
-                                        insertImages(urls.map { .fileURL($0) }, targetBlockID: block.id)
+                                    onDropImageURLs: { urls, rejectedCount in
+                                        vm.draggingBlockID = nil
+                                        return handleDroppedImages(urls: urls, rejectedCount: rejectedCount, targetBlockID: block.id)
                                     },
                                     onUndo: { store.undoActivePage() },
                                     onRedo: { store.redoActivePage() },
@@ -413,11 +431,12 @@ public struct PageEditorView: View {
                                         return NSItemProvider(object: block.id.uuidString as NSString)
                                     },
                                     onDropBlock: {
-                                        guard let dragged = vm.draggingBlockID, dragged != block.id,
+                                        guard let dragged = vm.draggingBlockID else { return false }
+                                        vm.draggingBlockID = nil
+                                        guard dragged != block.id,
                                               let fromIdx = doc.blocks.firstIndex(where: { $0.id == dragged }) else {
                                             return false
                                         }
-                                        vm.draggingBlockID = nil
                                         moveBlock(from: fromIdx, to: idx)
                                         return true
                                     }
@@ -441,8 +460,9 @@ public struct PageEditorView: View {
                                 appendEmptyParagraph()
                             }
                             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                                BlockRowView.loadDroppedImageURLs(from: providers) { urls in
-                                    _ = insertImages(urls.map { .fileURL($0) }, targetBlockID: nil)
+                                BlockRowView.loadDroppedImageURLs(from: providers) { urls, rejectedCount in
+                                    vm.draggingBlockID = nil
+                                    _ = handleDroppedImages(urls: urls, rejectedCount: rejectedCount, targetBlockID: nil)
                                 }
                             }
                     }
@@ -482,6 +502,8 @@ public struct PageEditorView: View {
                         onCopy: {
                             if NotesImagePasteboard.copyImage(at: lightbox.url) {
                                 store.showToast("Copied image")
+                            } else {
+                                store.showToast("Could not copy image", isWarning: true)
                             }
                         },
                         onReveal: {
@@ -506,6 +528,11 @@ public struct PageEditorView: View {
         }
         .onChange(of: doc.title) { _, newTitle in
             if vm.lastPageURL == pageURL { vm.titleDraft = newTitle }
+        }
+        .onDisappear {
+            if store.activeMode != .page {
+                store.activePagePasteImageAction = nil
+            }
         }
     }
 
@@ -595,10 +622,14 @@ public struct PageEditorView: View {
         store.activePageCommitTitleAction = {
             commitTitleRename()
         }
-        store.activePagePasteImageAction = {
-            guard store.selectedEntry?.url == pageURL,
-                  !vm.linkPromptVisible,
-                  vm.lightboxImage == nil else {
+        store.activePagePasteImageAction = { [weak store, weak vmHolder] in
+            guard let store, let vm = vmHolder?.model,
+                  PageEditorViewModel.canCommitImages(
+                      forPageURL: pageURL,
+                      selectedPageURL: store.selectedEntry?.url,
+                      hasActiveDocument: store.activeDocument != nil
+                  ),
+                  vm.canAcceptEditorPaste else {
                 return false
             }
             let images = NotesImagePasteboard.extractImages()
@@ -889,6 +920,7 @@ public struct PageEditorView: View {
         vm.linkTargetBlockID = blockID
         vm.linkTargetRange = vm.selectionRange
         vm.linkPromptURL = ""
+        NSApp.keyWindow?.makeFirstResponder(nil)
         vm.linkPromptVisible = true
     }
 
@@ -903,14 +935,38 @@ public struct PageEditorView: View {
         store.updateActiveDocument(doc, coalesceKey: nil)
     }
 
+    private func handleDroppedImages(urls: [URL], rejectedCount: Int, targetBlockID: UUID?) -> Bool {
+        guard !urls.isEmpty else {
+            if rejectedCount > 0 {
+                store.showToast("Could not import \(rejectedCount) unsupported or invalid file(s)", isWarning: true)
+            }
+            return false
+        }
+        return insertImages(
+            urls.map { .fileURL($0) },
+            targetBlockID: targetBlockID,
+            preRejectedCount: rejectedCount
+        )
+    }
+
     private func insertImages(
         _ sources: [PastedImageSource],
         targetBlockID: UUID?,
-        forceReplaceTarget: Bool = false
+        forceReplaceTarget: Bool = false,
+        preRejectedCount: Int = 0
     ) -> Bool {
-        guard !sources.isEmpty, let doc = store.activeDocument else { return false }
+        guard !sources.isEmpty,
+              PageEditorViewModel.canCommitImages(
+                  forPageURL: pageURL,
+                  selectedPageURL: store.selectedEntry?.url,
+                  hasActiveDocument: store.activeDocument != nil
+              ),
+              let doc = store.activeDocument else {
+            return false
+        }
         var newBlocks: [MarkdownBlock] = []
-        var skippedCount = 0
+        var skippedCount = preRejectedCount
+        var lastErrorMessage: String?
 
         for source in sources {
             do {
@@ -931,11 +987,12 @@ public struct PageEditorView: View {
                 }
             } catch {
                 skippedCount += 1
+                lastErrorMessage = error.localizedDescription
             }
         }
 
         guard !newBlocks.isEmpty else {
-            store.showToast("Could not paste image — unsupported or invalid image data", isWarning: true)
+            store.showToast(lastErrorMessage ?? "Could not paste image — unsupported or invalid image data", isWarning: true)
             return false
         }
 
@@ -953,7 +1010,7 @@ public struct PageEditorView: View {
         vm.requestFocus(blockID: result.focusBlockID, caret: .start)
 
         if skippedCount > 0 {
-            store.showToast("Inserted \(newBlocks.count) image(s); skipped \(skippedCount) unsupported file(s)", isWarning: true)
+            store.showToast("Inserted \(newBlocks.count) image(s); skipped \(skippedCount) unsupported or unreadable file(s)", isWarning: true)
         }
         return true
     }
@@ -968,11 +1025,14 @@ public struct PageEditorView: View {
         panel.allowedContentTypes = NotesImagePasteboard.supportedContentTypes
 
         let response = panel.runModal()
+        var inserted = false
         if response == .OK, !panel.urls.isEmpty {
-            _ = insertImages(panel.urls.map { .fileURL($0) }, targetBlockID: blockID, forceReplaceTarget: true)
-        } else if var doc = store.activeDocument,
-                  let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) {
-            // Clear the `/image` slash trigger text if the user cancelled the picker.
+            inserted = insertImages(panel.urls.map { .fileURL($0) }, targetBlockID: blockID, forceReplaceTarget: true)
+        }
+        if !inserted,
+           var doc = store.activeDocument,
+           let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) {
+            // Clear the `/image` slash trigger text if the user cancelled or import failed.
             doc.blocks[idx].kind = .paragraph([])
             store.updateActiveDocument(doc, coalesceKey: nil)
             vm.requestFocus(blockID: blockID, caret: .start)

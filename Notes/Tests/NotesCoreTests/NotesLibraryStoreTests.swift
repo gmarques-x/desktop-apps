@@ -326,4 +326,59 @@ struct NotesLibraryStoreTests {
         #expect(FileManager.default.fileExists(atPath: outside.path))
         #expect(FileManager.default.fileExists(atPath: sharedImg.url.path))
     }
+
+    @Test("Case-insensitive asset sharing protects files on APFS during delete and move")
+    func testCaseInsensitiveSharedImageProtection() throws {
+        let (store, root) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let book = try store.createBook(named: "Work")
+        let src = try store.createChapter(named: "Src", in: book.url)
+        let dst = try store.createChapter(named: "Dst", in: book.url)
+        let pngData = makeTestImageData(typeIdentifier: "public.png")
+
+        let pageA = try store.createPage(named: "PageA", in: src.url)
+        let saved = try store.saveInlineImage(data: pngData, preferredName: "photo", fileExtension: "png", forPageAt: pageA.url)
+        try Data("![A](assets/photo.png)".utf8).write(to: pageA.url, options: .atomic)
+        _ = try store.createPage(named: "PageB", in: src.url, initialContent: "![B](assets/Photo.PNG)")
+
+        let counts = store.sharedAssetCount(whenDeletingPageAt: pageA.url)
+        #expect(counts.exclusiveAssets.isEmpty)
+        #expect(counts.sharedAssets.count == 1)
+
+        // Moving PageA copies the shared image instead of moving it out from under PageB.
+        _ = try store.moveItem(at: pageA.url, toParent: dst.url)
+        #expect(FileManager.default.fileExists(atPath: saved.url.path))
+        #expect(FileManager.default.fileExists(atPath: dst.url.appendingPathComponent("assets/photo.png").path))
+
+        // Creating PageC referencing the same file with different case and deleting PageC leaves PageB's image intact.
+        let pageC = try store.createPage(named: "PageC", in: src.url, initialContent: "![C](assets/PHOTO.png)")
+        let removed = try store.deleteItem(at: pageC.url)
+        #expect(removed == 0)
+        #expect(FileManager.default.fileExists(atPath: saved.url.path))
+    }
+
+    @Test("Truncated header-only PNG data is rejected by isValidImageData and saveInlineImage")
+    func testTruncatedHeaderOnlyPNGRejected() throws {
+        let (store, root) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Valid 8-byte PNG signature + 25-byte IHDR chunk for 2x2 RGBA, zero IDAT/IEND data.
+        let truncatedPNG = Data([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24
+        ])
+
+        #expect(NotesLibraryStore.isValidImageData(truncatedPNG) == false)
+
+        let book = try store.createBook(named: "B")
+        let ch = try store.createChapter(named: "C", in: book.url)
+        let page = try store.createPage(named: "P", in: ch.url)
+        #expect(throws: NotesLibraryError.self) {
+            _ = try store.saveInlineImage(data: truncatedPNG, preferredName: "trunc", fileExtension: "png", forPageAt: page.url)
+        }
+        #expect(!FileManager.default.fileExists(atPath: ch.url.appendingPathComponent("assets/trunc.png").path))
+    }
 }

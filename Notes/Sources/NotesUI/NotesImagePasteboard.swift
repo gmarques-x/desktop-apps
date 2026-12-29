@@ -113,10 +113,12 @@ public enum NotesImagePasteboard {
               FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
               !isDir.boolValue,
               NotesLibraryStore.normalizedImageExtension(url.pathExtension) != nil,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
             return false
         }
-        return CGImageSourceGetCount(source) > 0
+        return true
     }
 
     private static func extractFileURLs(from pasteboard: NSPasteboard) -> [URL] {

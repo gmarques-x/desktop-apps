@@ -3,10 +3,39 @@ import ImageIO
 import NotesCore
 import SwiftUI
 
+public enum ImageInlineMetadata {
+    public static func orientedPixelSize(
+        pixelWidth: CGFloat,
+        pixelHeight: CGFloat,
+        exifOrientation: Int?
+    ) -> CGSize {
+        if let orientation = exifOrientation, (5...8).contains(orientation) {
+            return CGSize(width: pixelHeight, height: pixelWidth)
+        }
+        return CGSize(width: pixelWidth, height: pixelHeight)
+    }
+
+    public static func inlineDisplayBounds(
+        pixelSize: CGSize,
+        backingScale: CGFloat = 2.0,
+        maxHeight: CGFloat = 520
+    ) -> CGSize {
+        let scale = max(1.0, backingScale)
+        let naturalW = max(1, pixelSize.width / scale)
+        let naturalH = max(1, pixelSize.height / scale)
+        if naturalH > maxHeight {
+            let ratio = maxHeight / naturalH
+            return CGSize(width: max(1, naturalW * ratio), height: maxHeight)
+        }
+        return CGSize(width: naturalW, height: naturalH)
+    }
+}
+
 public struct ImageInlineBlockView: View {
     public let fileURL: URL
     public let alt: String
     public let relativePath: String
+    public let reloadToken: Int
     public let theme: NotesThemePalette
     public let onZoom: () -> Void
     public let onCopy: () -> Void
@@ -20,6 +49,7 @@ public struct ImageInlineBlockView: View {
         fileURL: URL,
         alt: String,
         relativePath: String,
+        reloadToken: Int = 0,
         theme: NotesThemePalette,
         onZoom: @escaping () -> Void,
         onCopy: @escaping () -> Void,
@@ -29,6 +59,7 @@ public struct ImageInlineBlockView: View {
         self.fileURL = fileURL
         self.alt = alt
         self.relativePath = relativePath
+        self.reloadToken = reloadToken
         self.theme = theme
         self.onZoom = onZoom
         self.onCopy = onCopy
@@ -38,12 +69,29 @@ public struct ImageInlineBlockView: View {
 
     public var body: some View {
         Group {
-            if let nsImage = loader.image {
+            switch loader.state {
+            case .loading:
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(theme.bg1Color)
+                    .frame(maxWidth: 320, minHeight: 96, maxHeight: 96)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                            .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+            case let .loaded(nsImage, pixelSize):
+                let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+                let bounds = ImageInlineMetadata.inlineDisplayBounds(
+                    pixelSize: pixelSize,
+                    backingScale: scale,
+                    maxHeight: 520
+                )
                 ZStack(alignment: .topTrailing) {
                     Image(nsImage: nsImage)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 520, alignment: .leading)
+                        .frame(maxWidth: bounds.width, maxHeight: bounds.height)
                         .background(theme.bg1Color)
                         .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
                         .overlay(
@@ -100,28 +148,36 @@ public struct ImageInlineBlockView: View {
                                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
                         )
                         .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.30, lightOpacity: 0.14), radius: 8, y: 2)
-                        .padding(10)
+                        .padding(8)
                     }
                 }
                 .onHover { hoverModel.isHovered = $0 }
-            } else {
-                missingCard
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            case .missing:
+                failureCard(message: "Image not found: \(relativePath)")
+
+            case .unreadable:
+                failureCard(message: "Unable to decode image: \(relativePath)")
             }
         }
         .onAppear {
-            loader.loadIfNeeded(url: fileURL)
+            loader.loadIfNeeded(url: fileURL, maxPixelDimension: 1600)
         }
         .onChange(of: fileURL) { _, newURL in
-            loader.loadIfNeeded(url: newURL)
+            loader.loadIfNeeded(url: newURL, maxPixelDimension: 1600)
+        }
+        .onChange(of: reloadToken) { _, _ in
+            loader.loadIfNeeded(url: fileURL, maxPixelDimension: 1600)
         }
     }
 
-    private var missingCard: some View {
+    private func failureCard(message: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.system(size: 20))
                 .foregroundStyle(theme.statusForegroundColor(for: .orange))
-            Text("Image not found: \(relativePath)")
+            Text(message)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(theme.fgOnBg1Color)
                 .lineLimit(2)
@@ -202,7 +258,7 @@ public struct ImageLightboxView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.fgOnBg1Color)
                             .lineLimit(1)
-                        if let size = loader.pixelSize {
+                        if case let .loaded(_, size) = loader.state {
                             Text("\(Int(size.width)) × \(Int(size.height)) px")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(theme.fgMutedColor)
@@ -253,11 +309,21 @@ public struct ImageLightboxView: View {
                         .strokeBorder(theme.cardBorderColor, lineWidth: 1)
                 )
 
-                if let nsImage = loader.image {
+                Spacer(minLength: 0)
+
+                switch loader.state {
+                case .loading:
+                    ProgressView()
+                        .controlSize(.regular)
+
+                case let .loaded(nsImage, pixelSize):
+                    let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+                    let naturalW = max(1, pixelSize.width / max(1, scale))
+                    let naturalH = max(1, pixelSize.height / max(1, scale))
                     Image(nsImage: nsImage)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: naturalW, maxHeight: naturalH)
                         .background(theme.bg1Color.opacity(0.95))
                         .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
                         .overlay(
@@ -265,7 +331,8 @@ public struct ImageLightboxView: View {
                                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
                         )
                         .shadow(color: Color.black.opacity(0.45), radius: 24, y: 10)
-                } else {
+
+                case .missing, .unreadable:
                     Text("Unable to load image.")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(theme.fgOnBg1Color)
@@ -275,17 +342,20 @@ public struct ImageLightboxView: View {
                                 .fill(theme.bg1Color)
                         )
                 }
+
+                Spacer(minLength: 0)
             }
             .padding(28)
         }
         .onAppear {
-            loader.loadIfNeeded(url: fileURL)
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            loader.loadIfNeeded(url: fileURL, maxPixelDimension: nil)
             escapeMonitor.start {
                 onDismiss()
             }
         }
         .onChange(of: fileURL) { _, newURL in
-            loader.loadIfNeeded(url: newURL)
+            loader.loadIfNeeded(url: newURL, maxPixelDimension: nil)
         }
         .onDisappear {
             escapeMonitor.stop()
@@ -298,37 +368,109 @@ public struct ImageLightboxView: View {
     }
 }
 
+private enum LoadedImageState {
+    case loading
+    case loaded(NSImage, CGSize)
+    case missing
+    case unreadable
+}
+
+private struct DecodedImagePayload: @unchecked Sendable {
+    let image: NSImage?
+    let pixelSize: CGSize?
+    let fileExists: Bool
+}
+
 @MainActor
 private final class ImageLoaderHolder: ObservableObject {
-    @Published var image: NSImage?
-    @Published var pixelSize: CGSize?
+    @Published var state: LoadedImageState = .loading
 
-    private var loadedURL: URL?
-    private var loadedModDate: Date?
+    private var loadedKey: (url: URL, modDate: Date?, fileSize: UInt64?)?
+    private var loadTask: Task<Void, Never>?
 
-    func loadIfNeeded(url: URL) {
-        let modDate = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
-        if loadedURL == url && loadedModDate == modDate && image != nil {
+    func loadIfNeeded(url: URL, maxPixelDimension: Int?) {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let modDate = attrs?[.modificationDate] as? Date
+        let fileSize = attrs?[.size] as? UInt64
+
+        if let prev = loadedKey,
+           prev.url == url,
+           prev.modDate == modDate,
+           prev.fileSize == fileSize {
+            if case .loaded = state { return }
+        }
+        loadedKey = (url, modDate, fileSize)
+        loadTask?.cancel()
+
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            state = .missing
             return
         }
-        loadedURL = url
-        loadedModDate = modDate
 
-        guard FileManager.default.fileExists(atPath: url.path),
-              let loaded = NSImage(contentsOf: url) else {
-            image = nil
-            pixelSize = nil
-            return
+        loadTask = Task.detached(priority: .userInitiated) {
+            let payload = Self.decodeImage(at: url, maxPixelDimension: maxPixelDimension)
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                if let image = payload.image, let pixelSize = payload.pixelSize {
+                    self.state = .loaded(image, pixelSize)
+                } else {
+                    self.state = payload.fileExists ? .unreadable : .missing
+                }
+            }
         }
-        image = loaded
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
-           let h = props[kCGImagePropertyPixelHeight] as? CGFloat {
-            pixelSize = CGSize(width: w, height: h)
+    }
+
+    deinit {
+        loadTask?.cancel()
+    }
+
+    private nonisolated static func decodeImage(at url: URL, maxPixelDimension: Int?) -> DecodedImagePayload {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return DecodedImagePayload(image: nil, pixelSize: nil, fileExists: false)
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0 else {
+            return DecodedImagePayload(image: nil, pixelSize: nil, fileExists: true)
+        }
+
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let rawW = (props?[kCGImagePropertyPixelWidth] as? CGFloat) ?? 0
+        let rawH = (props?[kCGImagePropertyPixelHeight] as? CGFloat) ?? 0
+        let orientation = props?[kCGImagePropertyOrientation] as? Int
+        let orientedSize = ImageInlineMetadata.orientedPixelSize(
+            pixelWidth: rawW,
+            pixelHeight: rawH,
+            exifOrientation: orientation
+        )
+
+        let cgImage: CGImage?
+        if let maxDim = maxPixelDimension, max(orientedSize.width, orientedSize.height) > CGFloat(maxDim) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxDim,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         } else {
-            pixelSize = loaded.size
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(max(1, max(orientedSize.width, orientedSize.height))),
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(source, 0, nil)
         }
+
+        guard let cgImage else {
+            return DecodedImagePayload(image: nil, pixelSize: nil, fileExists: true)
+        }
+        let finalPixelSize = (orientedSize.width > 0 && orientedSize.height > 0)
+            ? orientedSize
+            : CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
+        let nsImage = NSImage(cgImage: cgImage, size: finalPixelSize)
+        return DecodedImagePayload(image: nsImage, pixelSize: finalPixelSize, fileExists: true)
     }
 }
 

@@ -40,7 +40,7 @@ public struct BlockRowView: View {
     public let onPasteImages: ([PastedImageSource]) -> Void
     public let onZoomImage: (URL, String) -> Void
     public let onCopyImage: (URL) -> Void
-    public let onDropImageURLs: ([URL]) -> Bool
+    public let onDropImageURLs: ([URL], Int) -> Bool
     public let onUndo: () -> Void
     public let onRedo: () -> Void
     public let onStartDrag: () -> NSItemProvider
@@ -86,7 +86,7 @@ public struct BlockRowView: View {
         onPasteImages: @escaping ([PastedImageSource]) -> Void = { _ in },
         onZoomImage: @escaping (URL, String) -> Void = { _, _ in },
         onCopyImage: @escaping (URL) -> Void = { _ in },
-        onDropImageURLs: @escaping ([URL]) -> Bool = { _ in false },
+        onDropImageURLs: @escaping ([URL], Int) -> Bool = { _, _ in false },
         onUndo: @escaping () -> Void,
         onRedo: @escaping () -> Void,
         onStartDrag: @escaping () -> NSItemProvider,
@@ -218,12 +218,12 @@ public struct BlockRowView: View {
         )
         .onHover { hoverModel.isHovered = $0 }
         .onDrop(of: [.fileURL, .plainText], isTargeted: nil) { providers in
-            if onDropBlock() {
-                return true
+            if Self.shouldHandleAsFileDrop(providers: providers) {
+                return Self.loadDroppedImageURLs(from: providers) { urls, rejectedCount in
+                    _ = onDropImageURLs(urls, rejectedCount)
+                }
             }
-            return Self.loadDroppedImageURLs(from: providers) { urls in
-                _ = onDropImageURLs(urls)
-            }
+            return onDropBlock()
         }
     }
 
@@ -559,9 +559,15 @@ public struct BlockRowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    public static func shouldHandleAsFileDrop(providers: [NSItemProvider]) -> Bool {
+        providers.contains {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+    }
+
     static func loadDroppedImageURLs(
         from providers: [NSItemProvider],
-        completion: @escaping @MainActor ([URL]) -> Void
+        completion: @escaping @MainActor ([URL], Int) -> Void
     ) -> Bool {
         let fileProviders = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
@@ -569,15 +575,16 @@ public struct BlockRowView: View {
         guard !fileProviders.isEmpty else { return false }
         Task { @MainActor in
             var urls: [URL] = []
+            var rejectedCount = 0
             for provider in fileProviders {
                 if let url = await loadFileURL(from: provider),
                    NotesImagePasteboard.isSupportedReadableImageFile(at: url) {
                     urls.append(url.standardizedFileURL)
+                } else {
+                    rejectedCount += 1
                 }
             }
-            if !urls.isEmpty {
-                completion(urls)
-            }
+            completion(urls, rejectedCount)
         }
         return true
     }

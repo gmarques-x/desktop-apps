@@ -514,4 +514,65 @@ struct PageEditorLogicTests {
         ws.redoActivePage()
         #expect(ws.activeDocument?.blocks.contains { $0.kind == imgBlock.kind } == false)
     }
+
+    @MainActor
+    @Test("Drop routing prioritizes fileURL over stale block drag and syncPage clears drag/lightbox state")
+    func testDropRoutingPrefersFileURLOverStaleBlockDrag() {
+        let fileAndTextProvider = NSItemProvider()
+        fileAndTextProvider.registerDataRepresentation(forTypeIdentifier: "public.file-url", visibility: .all) { cb in
+            cb(Data("file:///tmp/a.png".utf8), nil)
+            return nil
+        }
+        fileAndTextProvider.registerObject("block-uuid" as NSString, visibility: .all)
+        #expect(BlockRowView.shouldHandleAsFileDrop(providers: [fileAndTextProvider]) == true)
+
+        let textOnlyProvider = NSItemProvider(object: UUID().uuidString as NSString)
+        #expect(BlockRowView.shouldHandleAsFileDrop(providers: [textOnlyProvider]) == false)
+
+        let vm = PageEditorViewModel()
+        vm.draggingBlockID = UUID()
+        vm.lightboxImage = (url: URL(fileURLWithPath: "/tmp/a.png"), alt: "A")
+        vm.syncPage(url: URL(fileURLWithPath: "/tmp/page1.md"), title: "Page 1")
+        #expect(vm.draggingBlockID == nil)
+        #expect(vm.lightboxImage == nil)
+    }
+
+    @MainActor
+    @Test("Editor paste and cross-page image drop guards block hidden overlays and stale page URLs")
+    func testEditorPasteAndCrossPageDropGuards() {
+        let vm = PageEditorViewModel()
+        let pageA = URL(fileURLWithPath: "/tmp/A.md")
+        let pageB = URL(fileURLWithPath: "/tmp/B.md")
+
+        #expect(vm.canAcceptEditorPaste == true)
+        vm.lightboxImage = (url: URL(fileURLWithPath: "/tmp/a.png"), alt: "")
+        #expect(vm.canAcceptEditorPaste == false)
+        vm.lightboxImage = nil
+        vm.linkPromptVisible = true
+        #expect(vm.canAcceptEditorPaste == false)
+        vm.linkPromptVisible = false
+        #expect(vm.canAcceptEditorPaste == true)
+
+        #expect(PageEditorViewModel.canCommitImages(forPageURL: pageA, selectedPageURL: pageA, hasActiveDocument: true) == true)
+        #expect(PageEditorViewModel.canCommitImages(forPageURL: pageA, selectedPageURL: pageB, hasActiveDocument: true) == false)
+        #expect(PageEditorViewModel.canCommitImages(forPageURL: pageA, selectedPageURL: nil, hasActiveDocument: true) == false)
+        #expect(PageEditorViewModel.canCommitImages(forPageURL: pageA, selectedPageURL: pageA, hasActiveDocument: false) == false)
+    }
+
+    @Test("ImageInlineMetadata respects EXIF orientation and avoids upscaling small images")
+    func testImageInlineMetadataOrientationAndDisplaySize() {
+        // Orientations 1..4 preserve width/height; orientations 5..8 swap width/height
+        #expect(ImageInlineMetadata.orientedPixelSize(pixelWidth: 4000, pixelHeight: 3000, exifOrientation: 1) == CGSize(width: 4000, height: 3000))
+        #expect(ImageInlineMetadata.orientedPixelSize(pixelWidth: 4000, pixelHeight: 3000, exifOrientation: 6) == CGSize(width: 3000, height: 4000))
+        #expect(ImageInlineMetadata.orientedPixelSize(pixelWidth: 4000, pixelHeight: 3000, exifOrientation: 8) == CGSize(width: 3000, height: 4000))
+
+        // Small 128x128 Retina icon stays at 64x64 pt (never upscaled to 520pt)
+        let small = ImageInlineMetadata.inlineDisplayBounds(pixelSize: CGSize(width: 128, height: 128), backingScale: 2)
+        #expect(small == CGSize(width: 64, height: 64))
+
+        // Tall 800x2080 Retina portrait (400x1040 pt) caps height at 520pt and shrinks width proportionally to 200pt
+        let portrait = ImageInlineMetadata.inlineDisplayBounds(pixelSize: CGSize(width: 800, height: 2080), backingScale: 2, maxHeight: 520)
+        #expect(abs(portrait.height - 520) < 0.5)
+        #expect(abs(portrait.width - 200) < 0.5)
+    }
 }

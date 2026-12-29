@@ -249,4 +249,31 @@ struct ReviewFixRegressionTests {
         #expect(images == ["assets/good.heic"])
         #expect(MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: md) == ["assets/good.heic"])
     }
+
+    @Test("Symlinks inside assets/ pointing outside chapter are rejected by URL validation and never deleted")
+    func testSymlinkInsideAssetsRejected() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotesSymlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = NotesLibraryStore(rootURL: dir.appendingPathComponent("Notes"))
+        let book = try store.createBook(named: "B")
+        let ch = try store.createChapter(named: "C", in: book.url)
+        let assets = ch.url.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+
+        let outside = dir.appendingPathComponent("secret.png")
+        try makeTestImageData(typeIdentifier: "public.png").write(to: outside)
+        let linkURL = assets.appendingPathComponent("escape.png")
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: outside)
+
+        #expect(NotesLibraryStore.validatedInlineImageURL(relativePath: "assets/escape.png", inChapter: ch.url) == nil)
+        #expect(NotesLibraryStore.validatedInlineAssetURL(relativePath: "assets/escape.png", inChapter: ch.url) == nil)
+
+        let page = try store.createPage(named: "P", in: ch.url, initialContent: "![Esc](assets/escape.png)")
+        let removed = try store.deleteItem(at: page.url)
+        #expect(removed == 0)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+    }
 }

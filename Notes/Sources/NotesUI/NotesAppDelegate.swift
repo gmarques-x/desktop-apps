@@ -178,6 +178,7 @@ public final class NotesAppDelegate: NSObject, NSApplicationDelegate {
            store.inlinePrompt == nil,
            store.pendingMove == nil,
            store.pendingDelete == nil,
+           store.alertErrorMessage == nil,
            store.activePagePasteImageAction?() == true {
             return
         }
