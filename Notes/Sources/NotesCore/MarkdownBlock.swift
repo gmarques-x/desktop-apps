@@ -55,6 +55,7 @@ public enum MarkdownBlockKind: Equatable, Codable, Sendable {
     case checklistItem(indent: Int, checked: Bool, [InlineSpan])
     case quote([InlineSpan])
     case callout(kind: CalloutKind, title: String?, body: [InlineSpan])
+    case toggle(summary: [InlineSpan], body: [InlineSpan])
     case codeBlock(language: String, code: String)
     case divider
     case diagram(title: String, relativePath: String)
@@ -63,7 +64,7 @@ public enum MarkdownBlockKind: Equatable, Codable, Sendable {
 
     public var isTextEditable: Bool {
         switch self {
-        case .paragraph, .heading, .bulletItem, .numberedItem, .checklistItem, .quote, .callout:
+        case .paragraph, .heading, .bulletItem, .numberedItem, .checklistItem, .quote, .callout, .toggle:
             return true
         case .codeBlock, .divider, .diagram, .image, .rawMarkdown:
             return false
@@ -80,6 +81,12 @@ public enum MarkdownBlockKind: Equatable, Codable, Sendable {
              let .quote(spans),
              let .callout(_, _, spans):
             return spans.map(\.text).joined()
+        case let .toggle(summary, body):
+            let s = summary.map(\.text).joined()
+            let b = body.map(\.text).joined()
+            if b.isEmpty { return s }
+            if s.isEmpty { return b }
+            return "\(s)\n\(b)"
         case let .codeBlock(_, code):
             return code
         case .divider:
@@ -101,6 +108,11 @@ public struct MarkdownBlock: Identifiable, Equatable, Codable, Sendable {
     public init(id: UUID = UUID(), kind: MarkdownBlockKind) {
         self.id = id
         self.kind = kind
+    }
+
+    public static func normalizedCalloutTitle(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

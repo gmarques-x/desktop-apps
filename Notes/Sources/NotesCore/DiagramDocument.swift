@@ -8,6 +8,13 @@ public enum DiagramNodeKind: String, CaseIterable, Codable, Sendable {
     case diamond
     case note
     case text
+    case frame
+    case linkedNote
+
+    /// Standard geometric/annotation shapes selectable in the shape switcher.
+    public static var shapeCases: [DiagramNodeKind] {
+        [.rect, .roundedRect, .ellipse, .diamond, .note, .text, .frame]
+    }
 
     public var displayName: String {
         switch self {
@@ -17,6 +24,8 @@ public enum DiagramNodeKind: String, CaseIterable, Codable, Sendable {
         case .diamond: return "Diamond"
         case .note: return "Note"
         case .text: return "Text"
+        case .frame: return "Frame"
+        case .linkedNote: return "Linked Note"
         }
     }
 
@@ -28,6 +37,8 @@ public enum DiagramNodeKind: String, CaseIterable, Codable, Sendable {
         case .diamond: return "diamond"
         case .note: return "note.text"
         case .text: return "textformat"
+        case .frame: return "rectangle.dashed"
+        case .linkedNote: return "doc.text"
         }
     }
 }
@@ -113,6 +124,25 @@ public struct DiagramNode: Identifiable, Codable, Equatable, Sendable {
     public var strokeWidth: Double
     public var fontSize: Double
     public var zIndex: Int
+    /// Library-relative safe path (`Book/Chapter/Page.md`) for `.linkedNote` nodes.
+    /// Never stores absolute paths or private note body contents.
+    public var linkedNotePath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case x
+        case y
+        case width
+        case height
+        case text
+        case fillColor
+        case strokeColor
+        case strokeWidth
+        case fontSize
+        case zIndex
+        case linkedNotePath
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -126,7 +156,8 @@ public struct DiagramNode: Identifiable, Codable, Equatable, Sendable {
         strokeColor: NotesDiagramColor = .blue,
         strokeWidth: Double = 1.5,
         fontSize: Double = 13,
-        zIndex: Int = 0
+        zIndex: Int = 0,
+        linkedNotePath: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -140,10 +171,51 @@ public struct DiagramNode: Identifiable, Codable, Equatable, Sendable {
         self.strokeWidth = max(0.5, strokeWidth)
         self.fontSize = max(9, fontSize)
         self.zIndex = zIndex
+        self.linkedNotePath = linkedNotePath
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.kind = try c.decode(DiagramNodeKind.self, forKey: .kind)
+        self.x = try c.decode(Double.self, forKey: .x)
+        self.y = try c.decode(Double.self, forKey: .y)
+        self.width = max(24, try c.decode(Double.self, forKey: .width))
+        self.height = max(24, try c.decode(Double.self, forKey: .height))
+        self.text = try c.decode(String.self, forKey: .text)
+        self.fillColor = try c.decode(NotesDiagramColor.self, forKey: .fillColor)
+        self.strokeColor = try c.decode(NotesDiagramColor.self, forKey: .strokeColor)
+        self.strokeWidth = max(0.5, try c.decode(Double.self, forKey: .strokeWidth))
+        self.fontSize = max(9, try c.decode(Double.self, forKey: .fontSize))
+        self.zIndex = try c.decode(Int.self, forKey: .zIndex)
+        self.linkedNotePath = try c.decodeIfPresent(String.self, forKey: .linkedNotePath)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(x, forKey: .x)
+        try c.encode(y, forKey: .y)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encode(text, forKey: .text)
+        try c.encode(fillColor, forKey: .fillColor)
+        try c.encode(strokeColor, forKey: .strokeColor)
+        try c.encode(strokeWidth, forKey: .strokeWidth)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encode(zIndex, forKey: .zIndex)
+        if let linkedNotePath, !linkedNotePath.isEmpty {
+            try c.encode(linkedNotePath, forKey: .linkedNotePath)
+        }
     }
 
     public var frame: CGRect {
         CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    public var isLinkedNote: Bool {
+        kind == .linkedNote && linkedNotePath != nil
     }
 }
 

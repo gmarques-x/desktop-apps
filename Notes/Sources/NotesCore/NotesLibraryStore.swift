@@ -119,6 +119,7 @@ public final class NotesLibraryStore: @unchecked Sendable {
                 url: bookURL.standardizedFileURL,
                 name: bookName,
                 icon: rootMeta.icons[bookName],
+                color: NotesBookColorValue.normalizedStorageValue(bookMeta.bookColor),
                 chapters: chapters
             )
         }
@@ -309,11 +310,31 @@ public final class NotesLibraryStore: @unchecked Sendable {
     // MARK: - Rename
 
     public func renameBook(at url: URL, to newName: String) throws -> URL {
-        try renameDirectory(at: url, to: newName)
+        let oldURL = url.standardizedFileURL
+        let newURL = try renameDirectory(at: oldURL, to: newName)
+        if newURL != oldURL {
+            NotesReferenceRefactorer.refactorAfterBookChange(
+                oldURL: oldURL,
+                newURL: newURL,
+                libraryRoot: rootURL,
+                fileManager: fileManager
+            )
+        }
+        return newURL
     }
 
     public func renameChapter(at url: URL, to newName: String) throws -> URL {
-        try renameDirectory(at: url, to: newName)
+        let oldURL = url.standardizedFileURL
+        let newURL = try renameDirectory(at: oldURL, to: newName)
+        if newURL != oldURL {
+            NotesReferenceRefactorer.refactorAfterChapterChange(
+                oldURL: oldURL,
+                newURL: newURL,
+                libraryRoot: rootURL,
+                fileManager: fileManager
+            )
+        }
+        return newURL
     }
 
     public func renamePage(at url: URL, to newName: String) throws -> URL {
@@ -349,7 +370,16 @@ public final class NotesLibraryStore: @unchecked Sendable {
         }
 
         updateMetaKey(in: parent, from: oldName, to: targetName)
-        return targetURL.standardizedFileURL
+        let standardizedTarget = targetURL.standardizedFileURL
+        if !isDiagram {
+            NotesReferenceRefactorer.refactorAfterPageChange(
+                oldURL: url.standardizedFileURL,
+                newURL: standardizedTarget,
+                libraryRoot: rootURL,
+                fileManager: fileManager
+            )
+        }
+        return standardizedTarget
     }
 
     // MARK: - Duplicate / Move / Delete / Reorder
@@ -509,7 +539,23 @@ public final class NotesLibraryStore: @unchecked Sendable {
         }
 
         removeMetaEntry(in: srcParent, named: url.lastPathComponent)
-        return targetURL.standardizedFileURL
+        let standardizedTarget = targetURL.standardizedFileURL
+        if isDir.boolValue {
+            NotesReferenceRefactorer.refactorAfterChapterChange(
+                oldURL: url.standardizedFileURL,
+                newURL: standardizedTarget,
+                libraryRoot: rootURL,
+                fileManager: fileManager
+            )
+        } else if url.lastPathComponent.lowercased().hasSuffix(".md") {
+            NotesReferenceRefactorer.refactorAfterPageChange(
+                oldURL: url.standardizedFileURL,
+                newURL: standardizedTarget,
+                libraryRoot: rootURL,
+                fileManager: fileManager
+            )
+        }
+        return standardizedTarget
     }
 
     public func sharedAssetCount(whenDeletingPageAt pageURL: URL) -> (exclusiveAssets: [URL], sharedAssets: [URL]) {
@@ -558,6 +604,147 @@ public final class NotesLibraryStore: @unchecked Sendable {
         var meta = readMeta(in: parentURL)
         meta.order = orderedFileNames
         try writeMeta(meta, in: parentURL)
+    }
+
+    /// Sets or clears (`nil`) the persisted spine color in a book's own `.notes-meta.json`.
+    /// Validates that `bookURL` is a direct non-symlink child directory of `rootURL` and refuses to clobber corrupt metadata.
+    public func setBookColor(_ color: String?, forBookAt bookURL: URL) throws {
+        let candidate = bookURL.standardizedFileURL
+        let bookName = candidate.lastPathComponent
+        guard candidate.deletingLastPathComponent() == rootURL,
+              !bookName.isEmpty,
+              !bookName.hasPrefix("."),
+              bookName.lowercased() != Self.assetsFolderName else {
+            throw NotesLibraryError.invalidName
+        }
+
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: candidate.path, isDirectory: &isDir) else {
+            throw NotesLibraryError.notFound(candidate.path)
+        }
+        guard isDir.boolValue else {
+            throw NotesLibraryError.invalidName
+        }
+        if (try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            throw NotesLibraryError.invalidName
+        }
+        let resolvedRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL
+        let resolvedCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL
+        guard resolvedCandidate.deletingLastPathComponent() == resolvedRoot else {
+            throw NotesLibraryError.invalidName
+        }
+
+        let normalizedColor: String?
+        if NotesBookColorValue.isAutomaticToken(color) {
+            normalizedColor = nil
+        } else if let parsed = NotesBookColorValue(rawValue: color) {
+            normalizedColor = parsed.rawStorageValue
+        } else {
+            throw NotesLibraryError.invalidName
+        }
+
+        let fileURL = metaURL(in: candidate)
+        var metaIsDir: ObjCBool = false
+        let metaExists = fileManager.fileExists(atPath: fileURL.path, isDirectory: &metaIsDir)
+        var meta: NotesMeta
+
+        if metaExists {
+            guard !metaIsDir.boolValue,
+                  (try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else {
+                throw NotesLibraryError.ioFailed("Refusing to write unsafe metadata file at \(fileURL.path).")
+            }
+            do {
+                let data = try Data(contentsOf: fileURL)
+                meta = try JSONDecoder().decode(NotesMeta.self, from: data)
+            } catch {
+                throw NotesLibraryError.ioFailed("Could not read existing \(Self.metaFileName); refusing to overwrite.")
+            }
+        } else {
+            guard normalizedColor != nil else { return }
+            meta = NotesMeta()
+        }
+
+        if meta.bookColor == normalizedColor {
+            return
+        }
+        meta.bookColor = normalizedColor
+        try writeMeta(meta, in: candidate)
+    }
+
+    /// Sets or clears (`nil` or blank) a custom SF Symbol icon for any Book, Chapter, Page, or Standalone Diagram.
+    /// Validates safe library containment, rejects symlinks, and refuses to clobber corrupt `.notes-meta.json`.
+    public func setIcon(_ icon: String?, forItemAt itemURL: URL) throws {
+        let candidate = itemURL.standardizedFileURL
+        let itemName = candidate.lastPathComponent
+        guard !itemName.isEmpty,
+              !itemName.hasPrefix("."),
+              itemName.lowercased() != Self.assetsFolderName else {
+            throw NotesLibraryError.invalidName
+        }
+
+        let parent = candidate.deletingLastPathComponent().standardizedFileURL
+        let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+        guard candidate.path.hasPrefix(rootPrefix) else {
+            throw NotesLibraryError.invalidName
+        }
+        guard fileManager.fileExists(atPath: candidate.path) else {
+            throw NotesLibraryError.notFound(candidate.path)
+        }
+        if (try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+            || (try? parent.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            throw NotesLibraryError.invalidName
+        }
+
+        let resolvedRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL
+        let resolvedCandidate = candidate.resolvingSymlinksInPath().standardizedFileURL
+        let resolvedPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
+        guard resolvedCandidate.path.hasPrefix(resolvedPrefix) else {
+            throw NotesLibraryError.invalidName
+        }
+
+        let relSegments = String(resolvedCandidate.path.dropFirst(resolvedPrefix.count))
+            .split(separator: "/", omittingEmptySubsequences: true)
+        guard (1...3).contains(relSegments.count) else {
+            throw NotesLibraryError.invalidName
+        }
+
+        let cleanedIcon: String? = {
+            guard let raw = icon?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                return nil
+            }
+            return raw
+        }()
+
+        let fileURL = metaURL(in: parent)
+        var metaIsDir: ObjCBool = false
+        let metaExists = fileManager.fileExists(atPath: fileURL.path, isDirectory: &metaIsDir)
+        var meta: NotesMeta
+
+        if metaExists {
+            guard !metaIsDir.boolValue,
+                  (try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else {
+                throw NotesLibraryError.ioFailed("Refusing to write unsafe metadata file at \(fileURL.path).")
+            }
+            do {
+                let data = try Data(contentsOf: fileURL)
+                meta = try JSONDecoder().decode(NotesMeta.self, from: data)
+            } catch {
+                throw NotesLibraryError.ioFailed("Could not read existing \(Self.metaFileName); refusing to overwrite.")
+            }
+        } else {
+            guard cleanedIcon != nil else { return }
+            meta = NotesMeta()
+        }
+
+        if meta.icons[itemName] == cleanedIcon {
+            return
+        }
+        if let cleanedIcon {
+            meta.icons[itemName] = cleanedIcon
+        } else {
+            meta.icons.removeValue(forKey: itemName)
+        }
+        try writeMeta(meta, in: parent)
     }
 
     // MARK: - Search

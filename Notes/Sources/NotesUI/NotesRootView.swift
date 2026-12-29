@@ -7,123 +7,474 @@ public struct NotesRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @NotesViewState private var narrowDrawerOpen: Bool = false
+    @NotesViewState private var lastObservedNarrow: Bool = false
+    @StateObject private var headerSearchController = NotesHeaderSearchController()
+    @FocusState private var inlinePromptFocused: Bool
+
     public init(store: NotesWorkspaceStore, themeMonitor: NotesThemeMonitor) {
         self.store = store
         self.themeMonitor = themeMonitor
     }
 
+    private struct SidebarToggleObservation: Equatable {
+        let sidebarVisible: Bool
+        let focusMode: Bool
+    }
+
+    private var isMaximizedDiagram: Bool {
+        if case .maximizedDiagram = store.activeMode { return true }
+        return false
+    }
+
     public var body: some View {
-        let theme = themeMonitor.palette
+        let theme: NotesThemePalette = themeMonitor.palette
 
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                NotesTopBarView(store: store, theme: theme)
-
-                HStack(spacing: 0) {
-                    if store.sidebarVisible {
-                        NotesSidebarView(store: store, theme: theme)
-                            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+        rootWorkspace(theme: theme)
+            .onChange(
+                of: SidebarToggleObservation(
+                    sidebarVisible: store.sidebarVisible,
+                    focusMode: store.focusMode
+                )
+            ) { old, new in
+                handleSidebarToggleChange(old: old, new: new)
+            }
+            .onChange(of: store.inlinePrompt != nil) { _, open in
+                if open {
+                    Task { @MainActor in
+                        inlinePromptFocused = true
                     }
-
-                    mainContent(theme: theme)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(theme.bgColor)
                 }
-                .animation(
-                    DotfilesMotion.animation(.easeInOut(duration: 0.16), reduceMotion: reduceMotion),
-                    value: store.sidebarVisible
-                )
             }
-
-            // Quick Search results popover anchored beneath center of top bar
-            if store.isSearchPopoverOpen && !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack {
-                    NotesSearchPopoverView(store: store, theme: theme)
-                        .padding(.top, DotfilesDesignTokens.toolbarHeight + 4)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-            }
-
-            // Inline create / rename sheet overlay
-            if store.inlinePrompt != nil {
-                inlinePromptModal(theme: theme)
-            }
-
-            // Move-to picker overlay
-            if let moveItem = store.pendingMove {
-                moveModal(item: moveItem, theme: theme)
-            }
-
-            // Toast notification (matching CommandCenterRootView)
-            if let toast = store.toastMessage {
-                let dotColor = theme.statusForegroundColor(for: store.toastIsWarning ? .orange : .green)
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-                    Text(toast)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(theme.bg1Color.opacity(reduceTransparency ? 1.0 : 0.96))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(theme.cardBorderColor, lineWidth: 1)
-                )
-                .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.30, lightOpacity: 0.14), radius: 12, y: 4)
-                .padding(.bottom, 16)
-                .allowsHitTesting(false)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
-            }
-        }
-        .animation(
-            DotfilesMotion.animation(.easeOut(duration: DotfilesMotion.standardDuration), reduceMotion: reduceMotion),
-            value: store.toastMessage
-        )
-        .background(theme.bgDimColor)
-        .environment(\.dotfilesTheme, theme)
-        .preferredColorScheme(theme.colorScheme)
-        .tint(theme.accentColor)
-        .foregroundStyle(theme.fgOnBgColor)
-        .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 780, minHeight: 500)
-        .alert(
-            "Error",
-            isPresented: Binding(
-                get: { store.alertErrorMessage != nil },
-                set: { if !$0 { store.alertErrorMessage = nil } }
+            .animation(
+                DotfilesMotion.animation(
+                    .easeOut(duration: DotfilesMotion.standardDuration),
+                    reduceMotion: reduceMotion
+                ),
+                value: store.toastMessage
             )
-        ) {
-            Button("OK", role: .cancel) { store.alertErrorMessage = nil }
-        } message: {
-            Text(store.alertErrorMessage ?? "")
-        }
-        .confirmationDialog(
-            deleteDialogTitle,
-            isPresented: Binding(
-                get: { store.pendingDelete != nil },
-                set: { if !$0 { store.pendingDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                store.confirmPendingDelete()
+            .animation(
+                DotfilesMotion.animation(
+                    .easeOut(duration: DotfilesMotion.quickDuration),
+                    reduceMotion: reduceMotion
+                ),
+                value: store.isSearchPopoverOpen
+            )
+            .animation(
+                DotfilesMotion.animation(.easeInOut(duration: 0.16), reduceMotion: reduceMotion),
+                value: store.focusMode
+            )
+            .background(theme.bgColor)
+            .environment(\.dotfilesTheme, theme)
+            .preferredColorScheme(theme.colorScheme)
+            .tint(theme.accentColor)
+            .foregroundStyle(theme.fgOnBgColor)
+            .ignoresSafeArea(.container, edges: .top)
+            .frame(
+                minWidth: NotesChromeMetrics.minWindowWidth,
+                minHeight: NotesChromeMetrics.minWindowHeight
+            )
+            .onKeyPress(.escape) {
+                handleEscapeKey()
             }
-            Button("Cancel", role: .cancel) {
-                store.pendingDelete = nil
+            .sheet(isPresented: $store.historyVisible) {
+                NotesHistoryView(store: store)
+                    .environment(\.dotfilesTheme, theme)
             }
-        } message: {
-            Text(deleteDialogMessage)
+            .alert("Error", isPresented: errorAlertBinding) {
+                Button("OK", role: .cancel) { store.alertErrorMessage = nil }
+            } message: {
+                Text(store.alertErrorMessage ?? "")
+            }
+            .confirmationDialog(
+                deleteDialogTitle,
+                isPresented: pendingDeleteBinding,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    store.confirmPendingDelete()
+                }
+                Button("Cancel", role: .cancel) {
+                    store.pendingDelete = nil
+                }
+            } message: {
+                Text(deleteDialogMessage)
+            }
+    }
+
+    // MARK: - Root Workspace & Responsive Layout
+
+    private var errorAlertBinding: Binding<Bool> {
+        Binding(
+            get: { store.alertErrorMessage != nil },
+            set: { if !$0 { store.alertErrorMessage = nil } }
+        )
+    }
+
+    private var pendingDeleteBinding: Binding<Bool> {
+        Binding(
+            get: { store.pendingDelete != nil },
+            set: { if !$0 { store.pendingDelete = nil } }
+        )
+    }
+
+    private func handleSidebarToggleChange(
+        old: SidebarToggleObservation,
+        new: SidebarToggleObservation
+    ) {
+        if new.focusMode {
+            narrowDrawerOpen = false
+        } else if lastObservedNarrow && !old.focusMode && old.sidebarVisible != new.sidebarVisible {
+            toggleNarrowDrawer()
         }
     }
+
+    private func toggleNarrowDrawer() {
+        DotfilesMotion.withReducedMotion(
+            reduceMotion,
+            animation: .easeInOut(duration: 0.16)
+        ) {
+            narrowDrawerOpen.toggle()
+        }
+    }
+
+    private func closeNarrowDrawer() {
+        DotfilesMotion.withReducedMotion(
+            reduceMotion,
+            animation: .easeInOut(duration: 0.16)
+        ) {
+            narrowDrawerOpen = false
+        }
+    }
+
+    private func rootWorkspace(theme: NotesThemePalette) -> some View {
+        GeometryReader { geo in
+            let totalWidth: CGFloat = geo.size.width
+            let isNarrow: Bool = totalWidth <= NotesChromeMetrics.narrowBreakpoint
+            let maxSidebarWidth: CGFloat = NotesChromeMetrics.maxDockedSidebarWidth(forTotalWindowWidth: totalWidth)
+            let dockedSidebarWidth: CGFloat = NotesChromeMetrics.clampedSidebarWidth(
+                store.sidebarWidth,
+                maxAvailableWidth: maxSidebarWidth
+            )
+            let paperWidth: CGFloat = (!store.focusMode && !isNarrow && store.sidebarVisible)
+                ? max(0, totalWidth - dockedSidebarWidth)
+                : totalWidth
+            let inFocusChrome: Bool = store.focusMode && !isMaximizedDiagram
+            let useInlineHeaderSearch: Bool = !inFocusChrome && paperWidth >= NotesTopBarView.inlineSearchMinWidth
+            let sidebarLeadingOffset: CGFloat = (!inFocusChrome && !isNarrow && store.sidebarVisible)
+                ? dockedSidebarWidth
+                : 0
+            let toastTransition: AnyTransition = reduceMotion
+                ? .opacity
+                : .opacity.combined(with: .move(edge: .bottom))
+
+            ZStack(alignment: .bottom) {
+                responsiveLayout(
+                    theme: theme,
+                    totalWidth: totalWidth,
+                    isNarrow: isNarrow,
+                    dockedSidebarWidth: dockedSidebarWidth,
+                    maxSidebarWidth: maxSidebarWidth,
+                    paperWidth: paperWidth,
+                    inFocusChrome: inFocusChrome
+                )
+
+                // Search results: inline dropdown below header when header search is active,
+                // or modal Spotlight fallback in focus mode / very narrow widths.
+                if store.isSearchPopoverOpen {
+                    if useInlineHeaderSearch {
+                        headerSearchDropdownOverlay(
+                            theme: theme,
+                            paperWidth: paperWidth,
+                            sidebarLeadingOffset: sidebarLeadingOffset
+                        )
+                        .zIndex(30)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                    } else {
+                        searchPopoverOverlay(
+                            theme: theme,
+                            totalWidth: totalWidth,
+                            isNarrow: isNarrow
+                        )
+                        .zIndex(30)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                    }
+                }
+
+                // Inline create / rename modal overlay
+                if store.inlinePrompt != nil {
+                    inlinePromptModal(theme: theme)
+                        .zIndex(40)
+                }
+
+                // Move-to picker modal overlay
+                if let moveItem = store.pendingMove {
+                    moveModal(item: moveItem, theme: theme)
+                        .zIndex(40)
+                }
+
+                // Toast notification
+                if let toast = store.toastMessage {
+                    NotesToastBannerView(
+                        message: toast,
+                        isWarning: store.toastIsWarning,
+                        theme: theme,
+                        reduceTransparency: reduceTransparency
+                    )
+                    .zIndex(50)
+                    .transition(toastTransition)
+                }
+            }
+            .onChange(of: isNarrow) { _, nowNarrow in
+                lastObservedNarrow = nowNarrow
+                if nowNarrow {
+                    narrowDrawerOpen = false
+                }
+            }
+            .onAppear {
+                lastObservedNarrow = isNarrow
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func responsiveLayout(
+        theme: NotesThemePalette,
+        totalWidth: CGFloat,
+        isNarrow: Bool,
+        dockedSidebarWidth: CGFloat,
+        maxSidebarWidth: CGFloat,
+        paperWidth: CGFloat,
+        inFocusChrome: Bool
+    ) -> some View {
+        if inFocusChrome {
+            focusLayout(theme: theme)
+        } else if isNarrow {
+            narrowLayout(theme: theme, totalWidth: totalWidth)
+        } else {
+            desktopLayout(
+                theme: theme,
+                dockedSidebarWidth: dockedSidebarWidth,
+                maxSidebarWidth: maxSidebarWidth,
+                paperWidth: paperWidth
+            )
+        }
+    }
+
+    private func focusLayout(theme: NotesThemePalette) -> some View {
+        // Focus mode: pure paper canvas + quiet exit overlay only
+        ZStack(alignment: .top) {
+            mainContent(theme: theme)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.bgColor)
+
+            focusExitOverlay(theme: theme)
+        }
+        .transition(.opacity)
+    }
+
+    private func narrowLayout(theme: NotesThemePalette, totalWidth: CGFloat) -> some View {
+        let drawerWidth: CGFloat = min(256, max(204, totalWidth * 0.84))
+        let drawerTransition: AnyTransition = reduceMotion ? .opacity : .move(edge: .leading)
+        let shadowColor: Color = theme.adaptiveShadowColor(darkOpacity: 0.42, lightOpacity: 0.18)
+
+        // Narrow layout: full-width paper with slide-over sidebar drawer
+        return ZStack(alignment: .leading) {
+            VStack(spacing: 0) {
+                NotesTopBarView(
+                    store: store,
+                    theme: theme,
+                    showSidebarControls: true,
+                    availableWidth: totalWidth,
+                    headerSearchController: headerSearchController,
+                    onToggleSidebar: { toggleNarrowDrawer() }
+                )
+
+                mainContent(theme: theme)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.bgColor)
+            }
+
+            if narrowDrawerOpen {
+                theme.adaptiveScrimColor(darkOpacity: 0.36, lightOpacity: 0.16)
+                    .ignoresSafeArea()
+                    .onTapGesture { closeNarrowDrawer() }
+                    .transition(.opacity)
+
+                NotesSidebarView(
+                    store: store,
+                    theme: theme,
+                    width: drawerWidth,
+                    onToggleSidebar: { closeNarrowDrawer() },
+                    onAfterSelect: { closeNarrowDrawer() }
+                )
+                .shadow(color: shadowColor, radius: 22, x: 8)
+                .transition(drawerTransition)
+            }
+        }
+    }
+
+    private func desktopLayout(
+        theme: NotesThemePalette,
+        dockedSidebarWidth: CGFloat,
+        maxSidebarWidth: CGFloat,
+        paperWidth: CGFloat
+    ) -> some View {
+        let sidebarTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .move(edge: .leading).combined(with: .opacity)
+        let sidebarAnimation: Animation? = DotfilesMotion.animation(
+            .easeInOut(duration: 0.16),
+            reduceMotion: reduceMotion
+        )
+
+        // Standard desktop layout: full-height sidebar beside full-height paper
+        return HStack(spacing: 0) {
+            if store.sidebarVisible {
+                NotesSidebarView(
+                    store: store,
+                    theme: theme,
+                    width: dockedSidebarWidth,
+                    resizable: true,
+                    maxResizableWidth: maxSidebarWidth
+                )
+                .zIndex(5)
+                .transition(sidebarTransition)
+            }
+
+            VStack(spacing: 0) {
+                NotesTopBarView(
+                    store: store,
+                    theme: theme,
+                    showSidebarControls: !store.sidebarVisible,
+                    availableWidth: paperWidth,
+                    headerSearchController: headerSearchController
+                )
+
+                mainContent(theme: theme)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.bgColor)
+            }
+        }
+        .animation(sidebarAnimation, value: store.sidebarVisible)
+    }
+
+    private func headerSearchDropdownOverlay(
+        theme: NotesThemePalette,
+        paperWidth: CGFloat,
+        sidebarLeadingOffset: CGFloat
+    ) -> some View {
+        let dropdownWidth: CGFloat = min(500, max(300, paperWidth - 36))
+
+        return ZStack(alignment: .topLeading) {
+            theme.adaptiveScrimColor(darkOpacity: 0.12, lightOpacity: 0.05)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismissSearch()
+                }
+
+            HStack(spacing: 0) {
+                if sidebarLeadingOffset > 0 {
+                    Color.clear
+                        .frame(width: sidebarLeadingOffset, height: 1)
+                        .allowsHitTesting(false)
+                }
+
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    NotesSearchPopoverView(
+                        store: store,
+                        theme: theme,
+                        maxWidth: dropdownWidth,
+                        presentation: .dropdown,
+                        headerController: headerSearchController
+                    )
+                    Spacer(minLength: 0)
+                }
+                .frame(width: paperWidth)
+            }
+            .padding(.top, 6)
+        }
+        .padding(.top, NotesChromeMetrics.headerHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func searchPopoverOverlay(
+        theme: NotesThemePalette,
+        totalWidth: CGFloat,
+        isNarrow: Bool
+    ) -> some View {
+        let popoverMaxWidth: CGFloat = min(510, max(280, totalWidth - 28))
+        let topPadding: CGFloat = isNarrow ? 30 : 56
+
+        return ZStack(alignment: .top) {
+            theme.adaptiveScrimColor(darkOpacity: 0.36, lightOpacity: 0.18)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    dismissSearch()
+                }
+
+            NotesSearchPopoverView(
+                store: store,
+                theme: theme,
+                maxWidth: popoverMaxWidth
+            )
+            .padding(.top, topPadding)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func dismissSearch() {
+        store.isSearchPopoverOpen = false
+        store.searchQuery = ""
+        headerSearchController.resetSelection()
+        resignSpotlightSearchFirstResponderIfNeeded()
+    }
+
+    // MARK: - Focus Mode Exit Overlay
+
+    private func focusExitOverlay(theme: NotesThemePalette) -> some View {
+        ZStack {
+            DotfilesWindowDragArea()
+
+            HStack {
+                Spacer()
+                FocusExitPillButton(theme: theme) {
+                    store.toggleFocusMode()
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .frame(height: NotesChromeMetrics.headerHeight)
+    }
+
+    // MARK: - Escape Key Routing
+
+    private func handleEscapeKey() -> KeyPress.Result {
+        if store.isSearchPopoverOpen {
+            dismissSearch()
+            return .handled
+        }
+        if store.inlinePrompt != nil {
+            store.inlinePrompt = nil
+            return .handled
+        }
+        if store.pendingMove != nil {
+            store.pendingMove = nil
+            return .handled
+        }
+        if narrowDrawerOpen {
+            narrowDrawerOpen = false
+            return .handled
+        }
+        if store.focusMode {
+            store.toggleFocusMode()
+            return .handled
+        }
+        return .ignored
+    }
+
+    // MARK: - Main Content
 
     @ViewBuilder
     private func mainContent(theme: NotesThemePalette) -> some View {
@@ -148,6 +499,8 @@ public struct NotesRootView: View {
         }
     }
 
+    // MARK: - Delete Dialog Copy
+
     private var deleteDialogTitle: String {
         guard let pending = store.pendingDelete else { return "Delete Item?" }
         return "Delete “\(pending.title)”?"
@@ -162,17 +515,19 @@ public struct NotesRootView: View {
             return "This permanently removes the chapter and its \(pending.childCount) item(s) from disk."
         case .page:
             if pending.exclusiveAssetCount > 0 && pending.sharedAssetCount > 0 {
-                return "Removes this page and \(pending.exclusiveAssetCount) exclusive asset(s). \(pending.sharedAssetCount) shared asset(s) will be kept."
+                return "Removes this page and \(pending.exclusiveAssetCount) exclusive asset(s) from your library, keeping a local copy in Recently Deleted (up to 30 items). \(pending.sharedAssetCount) shared asset(s) will be kept."
             } else if pending.exclusiveAssetCount > 0 {
-                return "Removes this page and its \(pending.exclusiveAssetCount) embedded asset(s)."
+                return "Removes this page and its \(pending.exclusiveAssetCount) exclusive asset(s) from your library, keeping a local copy in Recently Deleted (up to 30 items)."
             } else if pending.sharedAssetCount > 0 {
-                return "Removes this page. \(pending.sharedAssetCount) shared asset(s) referenced by other pages will be kept."
+                return "Removes this page from your library, keeping a local copy in Recently Deleted (up to 30 items). \(pending.sharedAssetCount) shared asset(s) referenced by other pages will be kept."
             }
-            return "This permanently deletes the page from disk."
+            return "Removes this page from your library and keeps a local copy in Recently Deleted (up to 30 items)."
         case .standaloneDiagram:
-            return "This permanently deletes the diagram file from disk."
+            return "Removes this diagram from your library and keeps a local copy in Recently Deleted (up to 30 items)."
         }
     }
+
+    // MARK: - Inline Prompt Modal
 
     private func inlinePromptModal(theme: NotesThemePalette) -> some View {
         let promptBinding = Binding<String>(
@@ -180,7 +535,7 @@ public struct NotesRootView: View {
             set: { store.inlinePrompt?.text = $0 }
         )
         return ZStack {
-            Color.black.opacity(0.28)
+            theme.adaptiveScrimColor(darkOpacity: 0.34, lightOpacity: 0.16)
                 .ignoresSafeArea()
                 .onTapGesture { store.inlinePrompt = nil }
 
@@ -191,38 +546,27 @@ public struct NotesRootView: View {
 
                 TextField(store.inlinePrompt?.placeholder ?? "", text: promptBinding)
                     .textFieldStyle(.roundedBorder)
+                    .focused($inlinePromptFocused)
                     .onSubmit {
                         store.submitInlinePrompt()
                     }
 
-                HStack {
+                HStack(spacing: 8) {
                     Spacer()
                     Button("Cancel") {
                         store.inlinePrompt = nil
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.fgMutedColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .buttonStyle(SuiteButtonStyle(.ghost, theme: theme))
 
                     Button(store.inlinePrompt?.confirmLabel ?? "Confirm") {
                         store.submitInlinePrompt()
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(theme.onAccentColor)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                            .fill(theme.accentColor)
-                    )
+                    .buttonStyle(SuiteButtonStyle(.primary, theme: theme))
                     .disabled((store.inlinePrompt?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ?? true)
                 }
             }
             .padding(18)
-            .frame(width: 340)
+            .frame(maxWidth: 340)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
                     .fill(theme.bg1Color)
@@ -232,19 +576,24 @@ public struct NotesRootView: View {
                     .strokeBorder(theme.cardBorderColor, lineWidth: 1)
             )
             .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.4, lightOpacity: 0.18), radius: 22, y: 8)
+            .padding(.horizontal, 16)
         }
     }
 
+    // MARK: - Move-To Modal
+
     private func moveModal(item: NotesPendingMove, theme: NotesThemePalette) -> some View {
         ZStack {
-            Color.black.opacity(0.28)
+            theme.adaptiveScrimColor(darkOpacity: 0.34, lightOpacity: 0.16)
                 .ignoresSafeArea()
                 .onTapGesture { store.pendingMove = nil }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Move “\(item.title)” to…")
+                Text("Move “\(NotesQuickSearchSupport.displayTitle(item.title))” to…")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(theme.fgOnBg1Color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
@@ -255,69 +604,102 @@ public struct NotesRootView: View {
                                     store.pendingMove = nil
                                     store.moveEntry(url: item.url, toParent: book.url)
                                 } label: {
-                                    HStack {
-                                        Image(systemName: book.icon ?? "book.closed")
-                                            .foregroundStyle(theme.statusForegroundColor(for: .green))
+                                    HStack(spacing: 8) {
+                                        NotesBookSpineIcon(
+                                            bookName: book.name,
+                                            customIcon: book.icon,
+                                            customColor: book.color,
+                                            theme: theme,
+                                            scale: 0.9
+                                        )
                                         Text(book.name)
+                                            .font(.system(size: 12.5, weight: .medium))
                                             .foregroundStyle(isCurrent ? theme.fgSubtleColor : theme.fgOnBg1Color)
                                         Spacer()
                                         if isCurrent {
-                                            Text("Current").font(.system(size: 10.5)).foregroundStyle(theme.fgSubtleColor)
+                                            Text("Current")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(theme.fgSubtleColor)
                                         }
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(
+                                    DotfilesPlainFocusButtonStyle(
+                                        theme: theme,
+                                        cornerRadius: DotfilesDesignTokens.controlRadius,
+                                        hoverTint: isCurrent ? nil : theme.cardRowHoverColor
+                                    )
+                                )
                                 .disabled(isCurrent)
                             }
                         } else {
                             ForEach(store.books) { book in
-                                Text(book.name)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(theme.fgSubtleColor)
-                                    .padding(.horizontal, 10)
-                                    .padding(.top, 6)
+                                HStack(spacing: 6) {
+                                    NotesBookSpineIcon(
+                                        bookName: book.name,
+                                        customIcon: book.icon,
+                                        customColor: book.color,
+                                        theme: theme,
+                                        scale: 0.82
+                                    )
+                                    Text(book.name)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(theme.fgMutedColor)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.top, 8)
+                                .padding(.bottom, 2)
+
                                 ForEach(book.chapters) { chapter in
                                     let isCurrent = chapter.url == item.url.deletingLastPathComponent()
                                     Button {
                                         store.pendingMove = nil
                                         store.moveEntry(url: item.url, toParent: chapter.url)
                                     } label: {
-                                        HStack {
+                                        HStack(spacing: 7) {
                                             Image(systemName: chapter.icon ?? "folder")
-                                                .foregroundStyle(theme.statusForegroundColor(for: .blue))
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(theme.fgMutedColor)
                                             Text(chapter.name)
+                                                .font(.system(size: 12.5))
                                                 .foregroundStyle(isCurrent ? theme.fgSubtleColor : theme.fgOnBg1Color)
                                             Spacer()
                                             if isCurrent {
-                                                Text("Current").font(.system(size: 10.5)).foregroundStyle(theme.fgSubtleColor)
+                                                Text("Current")
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(theme.fgSubtleColor)
                                             }
                                         }
-                                        .padding(.horizontal, 18)
-                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 6)
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(
+                                        DotfilesPlainFocusButtonStyle(
+                                            theme: theme,
+                                            cornerRadius: DotfilesDesignTokens.controlRadius,
+                                            hoverTint: isCurrent ? nil : theme.cardRowHoverColor
+                                        )
+                                    )
                                     .disabled(isCurrent)
                                 }
                             }
                         }
                     }
                 }
-                .frame(maxHeight: 240)
+                .frame(maxHeight: 260)
 
                 HStack {
                     Spacer()
                     Button("Cancel") { store.pendingMove = nil }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.fgMutedColor)
+                        .buttonStyle(SuiteButtonStyle(.ghost, theme: theme))
                 }
             }
             .padding(18)
-            .frame(width: 340)
+            .frame(maxWidth: 340)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
                     .fill(theme.bg1Color)
@@ -327,6 +709,78 @@ public struct NotesRootView: View {
                     .strokeBorder(theme.cardBorderColor, lineWidth: 1)
             )
             .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.4, lightOpacity: 0.18), radius: 22, y: 8)
+            .padding(.horizontal, 16)
         }
+    }
+}
+
+private struct NotesToastBannerView: View {
+    let message: String
+    let isWarning: Bool
+    let theme: NotesThemePalette
+    let reduceTransparency: Bool
+
+    var body: some View {
+        let dotColor: Color = theme.statusForegroundColor(for: isWarning ? .orange : .green)
+        let backgroundFill: Color = theme.bg1Color.opacity(reduceTransparency ? 1.0 : 0.96)
+        let shadowColor: Color = theme.adaptiveShadowColor(darkOpacity: 0.30, lightOpacity: 0.14)
+
+        HStack(spacing: 8) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.fgOnBg1Color)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(backgroundFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+        )
+        .shadow(color: shadowColor, radius: 12, y: 4)
+        .padding(.bottom, 16)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct FocusExitPillButton: View {
+    let theme: NotesThemePalette
+    let action: () -> Void
+    @StateObject private var hoverModel = DotfilesHoverModel()
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 11.5, weight: .medium))
+                Text("Exit focus")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(hoverModel.isHovered ? theme.fgOnBgColor : theme.fgMutedColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(hoverModel.isHovered ? theme.rowHoverColor : theme.bgColor.opacity(0.72))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        hoverModel.isHovered ? theme.cardBorderColor.opacity(0.75) : Color.clear,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 8))
+        .onHover { hoverModel.isHovered = $0 }
+        .help("Exit Focus Mode (⇧⌘F or Esc)")
+        .accessibilityLabel("Exit focus mode")
     }
 }

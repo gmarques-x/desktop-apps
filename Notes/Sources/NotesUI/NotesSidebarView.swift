@@ -5,47 +5,62 @@ import UniformTypeIdentifiers
 public struct NotesSidebarView: View {
     @Bindable var store: NotesWorkspaceStore
     let theme: NotesThemePalette
+    private let explicitWidth: CGFloat?
+    private let resizable: Bool
+    private let maxResizableWidth: CGFloat?
+    private let onToggleSidebar: (() -> Void)?
+    private let onAfterSelect: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(store: NotesWorkspaceStore, theme: NotesThemePalette) {
+    public init(
+        store: NotesWorkspaceStore,
+        theme: NotesThemePalette,
+        width: CGFloat? = nil,
+        resizable: Bool = false,
+        maxResizableWidth: CGFloat? = nil,
+        onToggleSidebar: (() -> Void)? = nil,
+        onAfterSelect: (() -> Void)? = nil
+    ) {
         self.store = store
         self.theme = theme
+        self.explicitWidth = width
+        self.resizable = resizable
+        self.maxResizableWidth = maxResizableWidth
+        self.onToggleSidebar = onToggleSidebar
+        self.onAfterSelect = onAfterSelect
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Header (matching EditorSidebarView 30pt paneTabBarHeight)
-            HStack(spacing: 4) {
-                DotfilesSectionHeader("BOOKS", theme: theme)
-                Spacer()
-                DotfilesIconButton(
-                    systemName: "arrow.down.right.and.arrow.up.left",
-                    tooltip: "Collapse All",
-                    accessibilityLabel: "Collapse All",
-                    size: .inline,
-                    iconSize: 10,
-                    surface: .bgDim,
-                    theme: theme
-                ) {
-                    store.collapseAll()
+            // Top titlebar strip matching paper header height (traffic lights on leading, toggle on trailing)
+            ZStack {
+                DotfilesWindowDragArea()
+
+                HStack(spacing: 6) {
+                    Color.clear
+                        .frame(width: NotesChromeMetrics.trafficLightInset - 10, height: 1)
+
+                    Spacer(minLength: 4)
+
+                    DotfilesIconButton(
+                        systemName: "sidebar.left",
+                        tooltip: "Toggle Sidebar (⌥⌘S)",
+                        accessibilityLabel: "Toggle Sidebar",
+                        size: .toolbar,
+                        iconSize: 12.5,
+                        surface: .bgDim,
+                        theme: theme
+                    ) {
+                        if let onToggleSidebar {
+                            onToggleSidebar()
+                        } else {
+                            store.toggleSidebar()
+                        }
+                    }
                 }
-                DotfilesIconButton(
-                    systemName: "plus",
-                    tooltip: "New Book (⇧⌘N)",
-                    accessibilityLabel: "New Book",
-                    size: .inline,
-                    iconSize: 11,
-                    surface: .bgDim,
-                    theme: theme
-                ) {
-                    store.promptNewBook()
-                }
+                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, 10)
-            .frame(height: DotfilesDesignTokens.paneTabBarHeight)
-            .overlay(alignment: .bottom) {
-                DotfilesDivider(theme: theme, subtle: true)
-            }
+            .frame(height: NotesChromeMetrics.headerHeight)
 
             if let errorMessage = store.sidebarLoadError {
                 Spacer()
@@ -61,9 +76,7 @@ public struct NotesSidebarView: View {
                     Button("Retry") {
                         store.reloadLibrary()
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(theme.accentForegroundColor)
+                    .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                 }
                 Spacer()
             } else if store.books.isEmpty {
@@ -78,58 +91,274 @@ public struct NotesSidebarView: View {
                     Button("Create Starter Book") {
                         store.createStarterBook()
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(theme.accentForegroundColor)
+                    .buttonStyle(SuiteButtonStyle(.primary, size: .compact, theme: theme))
                 }
                 .padding(.horizontal, 16)
                 Spacer()
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
+                        if !store.pinnedEntries.isEmpty {
+                            HStack(spacing: 4) {
+                                Text("Pinned")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(theme.fgMutedColor)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.top, 10)
+                            .padding(.bottom, 3)
+
+                            ForEach(store.pinnedEntries) { pinned in
+                                PinnedPageRow(
+                                    store: store,
+                                    item: pinned,
+                                    theme: theme,
+                                    onAfterSelect: onAfterSelect
+                                )
+                            }
+                        }
+
+                        HStack(spacing: 4) {
+                            Text("Books")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(theme.fgMutedColor)
+                            Spacer()
+                            DotfilesIconButton(
+                                systemName: "arrow.down.right.and.arrow.up.left",
+                                tooltip: "Collapse All",
+                                accessibilityLabel: "Collapse All",
+                                size: .inline,
+                                iconSize: 10,
+                                surface: .bgDim,
+                                theme: theme
+                            ) {
+                                store.collapseAll()
+                            }
+                            DotfilesIconButton(
+                                systemName: "plus",
+                                tooltip: "New Book (⇧⌘N)",
+                                accessibilityLabel: "New Book",
+                                size: .inline,
+                                iconSize: 11,
+                                surface: .bgDim,
+                                theme: theme
+                            ) {
+                                store.promptNewBook()
+                            }
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 2)
+                        .padding(.top, store.pinnedEntries.isEmpty ? 10 : 14)
+                        .padding(.bottom, 3)
+
                         ForEach(store.books) { book in
-                            BookSectionRow(store: store, book: book, theme: theme)
+                            BookSectionRow(
+                                store: store,
+                                book: book,
+                                theme: theme,
+                                onAfterSelect: onAfterSelect
+                            )
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 12)
                 }
             }
 
-            // Footer strip
-            HStack(spacing: 6) {
+            // Bottom New Page footer (matching design.html .foot)
+            VStack(spacing: 0) {
+                DotfilesDivider(theme: theme, subtle: false)
+
                 Button {
-                    store.promptNewBook()
+                    store.createPageInActiveContext()
+                    onAfterSelect?()
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus.circle")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text("New Book")
-                            .font(.system(size: 11.5, weight: .medium))
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(theme.fgMutedColor)
+                        Text("New page")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(theme.fgOnBgDimColor)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        NotesKeycapView("⌘N", theme: theme)
                     }
-                    .foregroundStyle(theme.fgMutedColor)
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Text("\(store.totalItemCount)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(theme.fgSubtleColor)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: DotfilesDesignTokens.subBarHeight)
-            .overlay(alignment: .top) {
-                DotfilesDivider(theme: theme, subtle: true)
+                .buttonStyle(
+                    DotfilesPlainFocusButtonStyle(
+                        theme: theme,
+                        cornerRadius: DotfilesDesignTokens.tileRadius,
+                        hoverTint: theme.sidebarHoverColor
+                    )
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .accessibilityLabel("New page")
+                .help("Create a new page (⌘N)")
             }
         }
-        .frame(width: store.sidebarWidth)
+        .frame(width: explicitWidth ?? store.sidebarWidth)
         .background(theme.bgDimColor)
         .overlay(alignment: .trailing) {
-            DotfilesDivider(theme: theme, axis: .vertical)
+            if resizable {
+                SidebarResizeHandle(
+                    currentWidth: explicitWidth ?? store.sidebarWidth,
+                    maxWidth: maxResizableWidth,
+                    theme: theme,
+                    onLiveResize: { nextWidth in
+                        store.setSidebarWidth(nextWidth, maxAvailableWidth: maxResizableWidth, persist: false)
+                    },
+                    onEndResize: { finalWidth in
+                        store.setSidebarWidth(finalWidth, maxAvailableWidth: maxResizableWidth, persist: true)
+                    },
+                    onDoubleClickReset: {
+                        store.resetSidebarWidth()
+                    }
+                )
+            } else {
+                DotfilesDivider(theme: theme, axis: .vertical)
+            }
         }
         .animation(DotfilesMotion.animation(.easeInOut(duration: 0.14), reduceMotion: reduceMotion), value: store.expandedBookURLs)
         .animation(DotfilesMotion.animation(.easeInOut(duration: 0.14), reduceMotion: reduceMotion), value: store.expandedChapterURLs)
+    }
+}
+
+private struct SidebarResizeHandle: View {
+    let currentWidth: CGFloat
+    let maxWidth: CGFloat?
+    let theme: NotesThemePalette
+    let onLiveResize: (CGFloat) -> Void
+    let onEndResize: (CGFloat) -> Void
+    let onDoubleClickReset: () -> Void
+
+    @StateObject private var hoverModel = DotfilesHoverModel()
+    @NotesViewState private var dragStartWidth: CGFloat? = nil
+
+    private var isActive: Bool {
+        hoverModel.isHovered || dragStartWidth != nil
+    }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Rectangle()
+                .fill(isActive ? theme.accentColor.opacity(dragStartWidth != nil ? 0.85 : 0.55) : theme.dividerColor)
+                .frame(width: isActive ? 2 : 1)
+                .allowsHitTesting(false)
+
+            Color.clear
+                .frame(width: 9)
+                .contentShape(Rectangle())
+                .background(DotfilesCursorArea(.resizeLeftRight))
+                .onHover { hoverModel.isHovered = $0 }
+                .onTapGesture(count: 2) {
+                    onDoubleClickReset()
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let start = dragStartWidth ?? currentWidth
+                            if dragStartWidth == nil {
+                                dragStartWidth = start
+                            }
+                            onLiveResize(start + value.translation.width)
+                        }
+                        .onEnded { value in
+                            let start = dragStartWidth ?? currentWidth
+                            dragStartWidth = nil
+                            onEndResize(start + value.translation.width)
+                        }
+                )
+        }
+        .frame(width: 9)
+        .offset(x: 4)
+        .accessibilityLabel("Resize sidebar")
+        .help("Drag to resize sidebar (double-click to reset)")
+    }
+}
+
+private struct PinnedPageRow: View {
+    @Bindable var store: NotesWorkspaceStore
+    let item: NotesPageEntry
+    let theme: NotesThemePalette
+    let onAfterSelect: (() -> Void)?
+    @StateObject private var hoverModel = DotfilesHoverModel()
+
+    private var isSelected: Bool { store.selectedEntry?.url == item.url }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button {
+                store.selectEntry(item)
+                onAfterSelect?()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.accentForegroundColor)
+                        .frame(width: 15)
+                    Text(NotesQuickSearchSupport.displayTitle(item.title))
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 2)
+                }
+                .padding(.vertical, 5.5)
+                .padding(.leading, 8)
+                .padding(.trailing, hoverModel.isHovered ? 2 : 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.tileRadius))
+
+            if hoverModel.isHovered {
+                DotfilesIconButton(
+                    systemName: "pin.slash",
+                    tooltip: "Unpin",
+                    accessibilityLabel: "Unpin \(NotesQuickSearchSupport.displayTitle(item.title))",
+                    size: .inline,
+                    iconSize: 9.5,
+                    surface: .bgDim,
+                    theme: theme
+                ) {
+                    store.togglePin(item)
+                }
+                .padding(.trailing, 2)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
+                .fill(
+                    isSelected
+                        ? theme.sidebarSelectionBgColor
+                        : (hoverModel.isHovered ? theme.sidebarHoverColor : .clear)
+                )
+        )
+        .onHover { hoverModel.isHovered = $0 }
+        .contextMenu {
+            let kind: NotesEntryKind = item.isStandaloneDiagram ? .standaloneDiagram : .page
+            Button("Unpin Page") { store.togglePin(item) }
+            Divider()
+            Button("Rename…") { store.promptRename(url: item.url, title: item.title, kind: kind) }
+            Menu("Icon") {
+                NotesIconPickerMenuContent(store: store, itemURL: item.url, currentIcon: item.icon)
+            }
+            Button("Duplicate") { store.duplicatePage(item) }
+            Button("Move to…") {
+                store.pendingMove = NotesPendingMove(url: item.url, title: item.title, kind: kind)
+            }
+            Divider()
+            Button("Reveal in Finder") { store.revealInFinder(item.url) }
+            Divider()
+            Button("Delete…", role: .destructive) {
+                store.requestDelete(url: item.url, title: item.title, kind: kind)
+            }
+        }
     }
 }
 
@@ -137,6 +366,7 @@ private struct BookSectionRow: View {
     @Bindable var store: NotesWorkspaceStore
     let book: NotesBookEntry
     let theme: NotesThemePalette
+    let onAfterSelect: (() -> Void)?
     @StateObject private var hoverModel = DotfilesHoverModel()
 
     private var isExpanded: Bool { store.expandedBookURLs.contains(book.url) }
@@ -147,45 +377,54 @@ private struct BookSectionRow: View {
                 Button {
                     store.toggleBookExpanded(book.url)
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(theme.fgSubtleColor)
                             .frame(width: 10)
-                        Image(systemName: book.icon ?? "book.closed")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(theme.statusForegroundColor(for: .green))
-                            .frame(width: 15)
+                        NotesBookSpineIcon(
+                            bookName: book.name,
+                            customIcon: book.icon,
+                            customColor: book.color,
+                            theme: theme
+                        )
                         Text(book.name)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.fgOnBgDimColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 2)
                     }
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 5.5)
                     .padding(.horizontal, 6)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.tileRadius))
 
                 if hoverModel.isHovered {
-                    DotfilesIconButton(
-                        systemName: "plus",
-                        tooltip: "New Chapter in \(book.name)",
-                        accessibilityLabel: "New Chapter",
-                        size: .inline,
-                        iconSize: 10,
-                        surface: .bgDim,
-                        theme: theme
-                    ) {
-                        store.promptNewChapter(in: book.url)
+                    HStack(spacing: 2) {
+                        NotesBookColorHoverButton(
+                            store: store,
+                            book: book,
+                            theme: theme
+                        )
+                        DotfilesIconButton(
+                            systemName: "plus",
+                            tooltip: "New Chapter in \(book.name)",
+                            accessibilityLabel: "New Chapter",
+                            size: .inline,
+                            iconSize: 10,
+                            surface: .bgDim,
+                            theme: theme
+                        ) {
+                            store.promptNewChapter(in: book.url)
+                        }
                     }
                 }
             }
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                    .fill(hoverModel.isHovered ? theme.bg1Color.opacity(0.65) : .clear)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
+                    .fill(hoverModel.isHovered ? theme.sidebarHoverColor : .clear)
             )
             .onHover { hoverModel.isHovered = $0 }
             .onDrop(of: [.plainText], isTargeted: nil) { providers in
@@ -198,6 +437,12 @@ private struct BookSectionRow: View {
             .contextMenu {
                 Button("New Chapter") { store.promptNewChapter(in: book.url) }
                 Button("Rename…") { store.promptRename(url: book.url, title: book.name, kind: .book) }
+                Menu("Book Color") {
+                    NotesBookColorMenuContent(store: store, book: book, theme: theme)
+                }
+                Menu("Icon") {
+                    NotesIconPickerMenuContent(store: store, itemURL: book.url, currentIcon: book.icon)
+                }
                 Divider()
                 Button("Reveal in Finder") { store.revealInFinder(book.url) }
                 Divider()
@@ -208,7 +453,13 @@ private struct BookSectionRow: View {
 
             if isExpanded {
                 ForEach(book.chapters) { chapter in
-                    ChapterSectionRow(store: store, book: book, chapter: chapter, theme: theme)
+                    ChapterSectionRow(
+                        store: store,
+                        book: book,
+                        chapter: chapter,
+                        theme: theme,
+                        onAfterSelect: onAfterSelect
+                    )
                 }
             }
         }
@@ -251,6 +502,7 @@ private struct ChapterSectionRow: View {
     let book: NotesBookEntry
     let chapter: NotesChapterEntry
     let theme: NotesThemePalette
+    let onAfterSelect: (() -> Void)?
     @StateObject private var hoverModel = DotfilesHoverModel()
 
     private var isExpanded: Bool { store.expandedChapterURLs.contains(chapter.url) }
@@ -261,46 +513,66 @@ private struct ChapterSectionRow: View {
                 Button {
                     store.toggleChapterExpanded(chapter.url)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(theme.fgSubtleColor)
                             .frame(width: 10)
                         Image(systemName: chapter.icon ?? "folder")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(theme.statusForegroundColor(for: .blue))
+                            .foregroundStyle(theme.fgMutedColor)
                             .frame(width: 14)
                         Text(chapter.name)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(theme.fgOnBgDimColor.opacity(0.92))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(theme.fgOnBgDimColor.opacity(0.94))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 2)
+                        if let stats = store.chapterTaskStats(for: chapter), stats.total > 0, !hoverModel.isHovered {
+                            HStack(spacing: 3) {
+                                if stats.isComplete {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(theme.statusForegroundColor(for: .green))
+                                }
+                                Text(stats.compactLabel)
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(stats.isComplete ? theme.statusForegroundColor(for: .green) : theme.fgSubtleColor)
+                            }
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(theme.bg1Color.opacity(0.85))
+                            )
+                            .help("\(stats.completed) of \(stats.total) tasks completed in \(chapter.name)")
+                        }
                     }
-                    .padding(.leading, 14)
+                    .padding(.leading, 16)
                     .padding(.trailing, 4)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.tileRadius))
 
                 if hoverModel.isHovered {
                     DotfilesIconButton(
                         systemName: "plus",
                         tooltip: "New Page in \(chapter.name)",
-                        accessibilityLabel: "New Page",
+                        accessibilityLabel: "New Page in \(chapter.name)",
                         size: .inline,
                         iconSize: 10,
                         surface: .bgDim,
                         theme: theme
                     ) {
-                        store.promptNewPage(in: chapter.url)
+                        store.startDraft(in: chapter.url)
+                        onAfterSelect?()
                     }
                 }
             }
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                    .fill(hoverModel.isHovered ? theme.bg1Color.opacity(0.60) : .clear)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
+                    .fill(hoverModel.isHovered ? theme.sidebarHoverColor : .clear)
             )
             .onHover { hoverModel.isHovered = $0 }
             .onDrag {
@@ -311,10 +583,17 @@ private struct ChapterSectionRow: View {
                 handleDrop(providers: providers)
             }
             .contextMenu {
-                Button("New Page") { store.promptNewPage(in: chapter.url) }
-                Button("New Diagram") { store.promptNewDiagram(in: chapter.url) }
+                Button("New Page") {
+                    store.startDraft(in: chapter.url)
+                    onAfterSelect?()
+                }
+                Button("New Named Page…") { store.promptNewPage(in: chapter.url) }
+                Button("New Diagram…") { store.promptNewDiagram(in: chapter.url) }
                 Divider()
                 Button("Rename…") { store.promptRename(url: chapter.url, title: chapter.name, kind: .chapter) }
+                Menu("Icon") {
+                    NotesIconPickerMenuContent(store: store, itemURL: chapter.url, currentIcon: chapter.icon)
+                }
                 Button("Move to…") {
                     store.pendingMove = NotesPendingMove(url: chapter.url, title: chapter.name, kind: .chapter)
                 }
@@ -328,7 +607,13 @@ private struct ChapterSectionRow: View {
 
             if isExpanded {
                 ForEach(chapter.items) { item in
-                    PageLeafRow(store: store, chapter: chapter, item: item, theme: theme)
+                    PageLeafRow(
+                        store: store,
+                        chapter: chapter,
+                        item: item,
+                        theme: theme,
+                        onAfterSelect: onAfterSelect
+                    )
                 }
             }
         }
@@ -370,15 +655,18 @@ private struct PageLeafRow: View {
     let chapter: NotesChapterEntry
     let item: NotesPageEntry
     let theme: NotesThemePalette
+    let onAfterSelect: (() -> Void)?
     @StateObject private var hoverModel = DotfilesHoverModel()
 
     private var isSelected: Bool { store.selectedEntry?.url == item.url }
+    private var isPinned: Bool { store.isPinned(item) }
 
     var body: some View {
         Button {
             store.selectEntry(item)
+            onAfterSelect?()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: item.icon ?? (item.isStandaloneDiagram ? "point.3.connected.trianglepath.dotted" : "doc.text"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(
@@ -387,27 +675,33 @@ private struct PageLeafRow: View {
                             : (isSelected ? theme.accentForegroundColor : theme.fgMutedColor)
                     )
                     .frame(width: 14)
-                Text(item.title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                Text(NotesQuickSearchSupport.displayTitle(item.title))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(theme.accentForegroundColor.opacity(0.85))
+                        .accessibilityLabel("Pinned")
+                }
             }
-            .padding(.leading, 30)
+            .padding(.leading, 32)
             .padding(.trailing, 8)
-            .padding(.vertical, 4.5)
+            .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                     .fill(
                         isSelected
-                            ? theme.selectionBgColor
-                            : (hoverModel.isHovered ? theme.bg1Color.opacity(0.60) : .clear)
+                            ? theme.sidebarSelectionBgColor
+                            : (hoverModel.isHovered ? theme.sidebarHoverColor : .clear)
                     )
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.tileRadius))
         .onHover { hoverModel.isHovered = $0 }
         .onDrag {
             store.draggingURL = item.url
@@ -418,7 +712,14 @@ private struct PageLeafRow: View {
         }
         .contextMenu {
             let kind: NotesEntryKind = item.isStandaloneDiagram ? .standaloneDiagram : .page
+            Button(isPinned ? "Unpin Page" : "Pin Page") {
+                store.togglePin(item)
+            }
+            Divider()
             Button("Rename…") { store.promptRename(url: item.url, title: item.title, kind: kind) }
+            Menu("Icon") {
+                NotesIconPickerMenuContent(store: store, itemURL: item.url, currentIcon: item.icon)
+            }
             Button("Duplicate") { store.duplicatePage(item) }
             Button("Move to…") {
                 store.pendingMove = NotesPendingMove(url: item.url, title: item.title, kind: kind)

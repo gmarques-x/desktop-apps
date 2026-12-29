@@ -71,10 +71,20 @@ public enum MarkdownBlockCodec {
                 continue
             }
 
-            // Headings H1–H3
+            // Headings H1–H4
             if let heading = parseHeading(line) {
                 blocks.append(MarkdownBlock(kind: .heading(level: heading.level, parseInline(heading.content))))
                 index += 1
+                continue
+            }
+
+            // Collapsible toggle block (<details><summary>...</summary>...</details>)
+            if let parsedToggle = parseToggleBlock(lines: lines, startIndex: index) {
+                blocks.append(MarkdownBlock(kind: .toggle(
+                    summary: parseInline(parsedToggle.summary),
+                    body: parseInline(parsedToggle.body)
+                )))
+                index = parsedToggle.nextIndex
                 continue
             }
 
@@ -297,7 +307,7 @@ public enum MarkdownBlockCodec {
                 i += 1
 
             case let .heading(level, spans):
-                let clamped = min(max(level, 1), 3)
+                let clamped = min(max(level, 1), 4)
                 chunks.append("\(String(repeating: "#", count: clamped)) \(serializeInline(spans))")
                 i += 1
 
@@ -319,6 +329,16 @@ public enum MarkdownBlockCodec {
                 } else {
                     let bodyLines = bodyText.components(separatedBy: "\n").map { $0.isEmpty ? ">" : "> \($0)" }
                     chunks.append(([header] + bodyLines).joined(separator: "\n"))
+                }
+                i += 1
+
+            case let .toggle(summary, body):
+                let summaryText = serializeInline(summary)
+                let bodyText = serializeInline(body)
+                if bodyText.isEmpty {
+                    chunks.append("<details>\n<summary>\(summaryText)</summary>\n</details>")
+                } else {
+                    chunks.append("<details>\n<summary>\(summaryText)</summary>\n\n\(bodyText)\n</details>")
                 }
                 i += 1
 
@@ -654,10 +674,59 @@ public enum MarkdownBlockCodec {
         for ch in trimmed {
             if ch == "#" { level += 1 } else { break }
         }
-        guard (1...3).contains(level) else { return nil }
+        guard (1...4).contains(level) else { return nil }
         let rest = trimmed.dropFirst(level)
         guard rest.first == " " else { return nil }
         return (level, String(rest.dropFirst()))
+    }
+
+    private static func parseToggleBlock(
+        lines: [String],
+        startIndex: Int
+    ) -> (summary: String, body: String, nextIndex: Int)? {
+        let firstTrim = lines[startIndex].trimmingCharacters(in: .whitespaces).lowercased()
+        guard firstTrim == "<details>" || firstTrim == "<details open>" else {
+            return nil
+        }
+
+        var cursor = startIndex + 1
+        while cursor < lines.count && lines[cursor].trimmingCharacters(in: .whitespaces).isEmpty {
+            cursor += 1
+        }
+        guard cursor < lines.count else { return nil }
+
+        let summaryLine = lines[cursor].trimmingCharacters(in: .whitespaces)
+        let summaryLower = summaryLine.lowercased()
+        guard summaryLower.hasPrefix("<summary>"), summaryLower.hasSuffix("</summary>") else {
+            return nil
+        }
+        let summaryStart = summaryLine.index(summaryLine.startIndex, offsetBy: "<summary>".count)
+        let summaryEnd = summaryLine.index(summaryLine.endIndex, offsetBy: -"</summary>".count)
+        let summaryText = String(summaryLine[summaryStart..<summaryEnd])
+        cursor += 1
+
+        var bodyLines: [String] = []
+        var foundClose = false
+        while cursor < lines.count {
+            let trimmed = lines[cursor].trimmingCharacters(in: .whitespaces)
+            if trimmed.lowercased() == "</details>" {
+                foundClose = true
+                cursor += 1
+                break
+            }
+            bodyLines.append(lines[cursor])
+            cursor += 1
+        }
+        guard foundClose else { return nil }
+
+        while let first = bodyLines.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
+            bodyLines.removeFirst()
+        }
+        while let last = bodyLines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            bodyLines.removeLast()
+        }
+
+        return (summaryText, bodyLines.joined(separator: "\n"), cursor)
     }
 
     private static func leadingIndentLevel(_ line: String) -> (level: Int, remainder: Substring) {
@@ -722,10 +791,7 @@ public enum MarkdownBlockCodec {
     }
 
     private static func isTableSeparatorLine(_ line: String) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.contains("|"), trimmed.contains("-") else { return false }
-        let allowed = Set("|-: ")
-        return trimmed.allSatisfy { allowed.contains($0) }
+        NotesTable.isValidSeparatorLine(line)
     }
 
     private static func isHTMLBlockStart(_ trimmed: String) -> Bool {

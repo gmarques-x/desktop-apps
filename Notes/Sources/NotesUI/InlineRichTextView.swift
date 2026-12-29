@@ -14,6 +14,9 @@ public struct PrefixConversionResult: Equatable, Sendable {
 
 public enum PageEditorPrefixHelper {
     public static func detectPrefix(in text: String) -> PrefixConversionResult? {
+        if text.hasPrefix("#### ") {
+            return PrefixConversionResult(kind: .heading(level: 4, []), remainder: String(text.dropFirst(5)))
+        }
         if text.hasPrefix("### ") {
             return PrefixConversionResult(kind: .heading(level: 3, []), remainder: String(text.dropFirst(4)))
         }
@@ -37,6 +40,9 @@ public enum PageEditorPrefixHelper {
         }
         if text.hasPrefix("[x] ") || text.hasPrefix("[X] ") {
             return PrefixConversionResult(kind: .checklistItem(indent: 0, checked: true, []), remainder: String(text.dropFirst(4)))
+        }
+        if text.hasPrefix(">>> ") {
+            return PrefixConversionResult(kind: .toggle(summary: [], body: []), remainder: String(text.dropFirst(4)))
         }
         if text.hasPrefix("> ") {
             return PrefixConversionResult(kind: .quote([]), remainder: String(text.dropFirst(2)))
@@ -92,14 +98,18 @@ public enum PageEditorPrefixHelper {
         fontSize: CGFloat,
         weight: NSFont.Weight,
         theme: NotesThemePalette,
-        strikethroughAll: Bool = false
+        strikethroughAll: Bool = false,
+        useSerifFont: Bool = false,
+        italicBase: Bool = false
     ) -> AttributedString {
         let nsAttr = nsAttributedString(
             from: spans,
             fontSize: fontSize,
             weight: weight,
             theme: theme,
-            strikethroughAll: strikethroughAll
+            strikethroughAll: strikethroughAll,
+            useSerifFont: useSerifFont,
+            italicBase: italicBase
         )
         return AttributedString(nsAttr)
     }
@@ -109,12 +119,20 @@ public enum PageEditorPrefixHelper {
         fontSize: CGFloat,
         weight: NSFont.Weight,
         theme: NotesThemePalette,
-        strikethroughAll: Bool = false
+        strikethroughAll: Bool = false,
+        useSerifFont: Bool = false,
+        italicBase: Bool = false
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        let baseFont = NSFont.systemFont(ofSize: fontSize, weight: weight)
+        let baseFont: NSFont
+        if useSerifFont {
+            baseFont = NotesEditorTypography.serifNSFont(size: fontSize, weight: weight, italic: italicBase)
+        } else {
+            let sys = NSFont.systemFont(ofSize: fontSize, weight: weight)
+            baseFont = italicBase ? NSFontManager.shared.convert(sys, toHaveTrait: .italicFontMask) : sys
+        }
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = fontSize >= 18 ? 3 : 5
+        paragraph.lineSpacing = NotesEditorTypography.lineSpacing(for: fontSize)
 
         for span in spans {
             var font = baseFont
@@ -122,13 +140,13 @@ public enum PageEditorPrefixHelper {
             var bg: NSColor? = nil
 
             if span.styles.contains(.code) {
-                font = NSFont.monospacedSystemFont(ofSize: max(11, fontSize - 1), weight: .regular)
+                font = NSFont.monospacedSystemFont(ofSize: max(11, fontSize - 1.5), weight: .regular)
                 fg = theme.nsStatusForegroundColor(for: .aqua)
                 bg = theme.nsBg2Color
             } else {
                 var traits: NSFontTraitMask = []
                 if span.styles.contains(.bold) { traits.insert(.boldFontMask) }
-                if span.styles.contains(.italic) { traits.insert(.italicFontMask) }
+                if span.styles.contains(.italic) || italicBase { traits.insert(.italicFontMask) }
                 if !traits.isEmpty {
                     font = NSFontManager.shared.convert(font, toHaveTrait: traits)
                 }
@@ -169,9 +187,86 @@ public enum PageEditorPrefixHelper {
             if let link = span.linkURL {
                 attrs[Self.styleLinkKey] = link
             }
+            let spanStart = result.length
             result.append(NSAttributedString(string: span.text, attributes: attrs))
+
+            // Decorate inline [[wiki links]] for clickability without mutating serialized InlineSpan.linkURL.
+            if !span.styles.contains(.code), span.linkURL == nil {
+                let wikiMatches = NotesWikiLinkHelper.matches(in: span.text)
+                for match in wikiMatches {
+                    guard let wikiURL = NotesWikiLinkHelper.internalURL(for: match.target) else { continue }
+                    let targetRange = NSRange(
+                        location: spanStart + match.utf16Range.location,
+                        length: match.utf16Range.length
+                    )
+                    result.addAttributes([
+                        .link: wikiURL,
+                        .foregroundColor: theme.nsAccentForegroundColor,
+                        .underlineStyle: NSUnderlineStyle.single.rawValue
+                    ], range: targetRange)
+                }
+            }
         }
         return result
+    }
+
+    public static func refreshWikiLinkAttributes(
+        in storage: NSTextStorage,
+        theme: NotesThemePalette,
+        strikethroughAll: Bool
+    ) {
+        let fullLength = storage.length
+        guard fullLength > 0 else { return }
+        let fullRange = NSRange(location: 0, length: fullLength)
+        let normalFg = strikethroughAll ? theme.nsFgMutedColor : theme.nsFgOnBgColor
+
+        // Coalesce contiguous non-code, non-explicit-link ranges so edits across former wiki boundaries still match.
+        var eligibleRanges: [(range: NSRange, hasExistingWiki: Bool)] = []
+        storage.enumerateAttributes(in: fullRange, options: []) { attrs, range, _ in
+            if attrs[styleCodeKey] as? Bool == true || attrs[styleLinkKey] != nil {
+                return
+            }
+            let hasWiki = attrs[.link].flatMap { NotesWikiLinkHelper.wikiTitle(from: $0) } != nil
+            if let last = eligibleRanges.last, last.range.location + last.range.length == range.location {
+                eligibleRanges[eligibleRanges.count - 1] = (
+                    range: NSRange(location: last.range.location, length: last.range.length + range.length),
+                    hasExistingWiki: last.hasExistingWiki || hasWiki
+                )
+            } else {
+                eligibleRanges.append((range: range, hasExistingWiki: hasWiki))
+            }
+        }
+
+        let nsString = storage.string as NSString
+        var updates: [(range: NSRange, clearWiki: Bool, wikiMatches: [(NSRange, URL)])] = []
+        for item in eligibleRanges {
+            let segment = nsString.substring(with: item.range)
+            let matches = NotesWikiLinkHelper.matches(in: segment).compactMap { m -> (NSRange, URL)? in
+                guard let url = NotesWikiLinkHelper.internalURL(for: m.target) else { return nil }
+                return (NSRange(location: item.range.location + m.utf16Range.location, length: m.utf16Range.length), url)
+            }
+            if item.hasExistingWiki || !matches.isEmpty {
+                updates.append((range: item.range, clearWiki: item.hasExistingWiki, wikiMatches: matches))
+            }
+        }
+
+        guard !updates.isEmpty else { return }
+        storage.beginEditing()
+        for item in updates {
+            if item.clearWiki {
+                storage.removeAttribute(.link, range: item.range)
+                storage.removeAttribute(.underlineStyle, range: item.range)
+                storage.addAttribute(.foregroundColor, value: normalFg, range: item.range)
+            }
+            for (matchRange, url) in item.wikiMatches {
+                storage.addAttributes([
+                    .link: url,
+                    .foregroundColor: theme.nsAccentForegroundColor,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue
+                ], range: matchRange)
+            }
+        }
+        storage.endEditing()
     }
 
     public static func spans(from attributed: NSAttributedString) -> [InlineSpan] {
@@ -259,11 +354,14 @@ public struct InlineRichTextView: NSViewRepresentable {
     public let fontSize: CGFloat
     public let fontWeight: NSFont.Weight
     public let strikethroughAll: Bool
+    public let useSerifFont: Bool
+    public let italicBase: Bool
     public let theme: NotesThemePalette
     public let isFocused: Bool
     public let focusRequestToken: UInt64
     public let focusCaretTarget: BlockCaretTarget
     public let isSlashMenuActive: Bool
+    public let isWikiMenuActive: Bool
     public let preserveSelectionWhenUnfocused: Bool
     public let onDidFocus: () -> Void
     public let onShiftClickBlock: () -> Void
@@ -271,6 +369,7 @@ public struct InlineRichTextView: NSViewRepresentable {
     public let onSelectionChange: (NSRange) -> Void
     public let onPrefixConvert: (PrefixConversionResult) -> Void
     public let onSlashTrigger: (String?) -> Void
+    public let onWikiTrigger: ((NotesWikiLinkHelper.WikiLinkAutocompleteMatch?) -> Void)?
     public let onSplitBlock: (_ before: [InlineSpan], _ after: [InlineSpan]) -> Void
     public let onMergePrevious: () -> Void
     public let onMoveFocusUp: (_ preferredX: CGFloat) -> Void
@@ -279,20 +378,24 @@ public struct InlineRichTextView: NSViewRepresentable {
     public let onMoveFocusRight: () -> Void
     public let onIndentChange: (Int) -> Void
     public let onPasteImages: ([PastedImageSource]) -> Void
+    public let onOpenWikiLink: ((String) -> Void)?
     public let onUndo: () -> Void
     public let onRedo: () -> Void
 
     public init(
         spans: [InlineSpan],
         placeholder: String = "",
-        fontSize: CGFloat = 14,
+        fontSize: CGFloat = 15,
         fontWeight: NSFont.Weight = .regular,
         strikethroughAll: Bool = false,
+        useSerifFont: Bool = false,
+        italicBase: Bool = false,
         theme: NotesThemePalette,
         isFocused: Bool = false,
         focusRequestToken: UInt64 = 0,
         focusCaretTarget: BlockCaretTarget = .end,
         isSlashMenuActive: Bool = false,
+        isWikiMenuActive: Bool = false,
         preserveSelectionWhenUnfocused: Bool = false,
         onDidFocus: @escaping () -> Void = {},
         onShiftClickBlock: @escaping () -> Void = {},
@@ -300,6 +403,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         onSelectionChange: @escaping (NSRange) -> Void,
         onPrefixConvert: @escaping (PrefixConversionResult) -> Void,
         onSlashTrigger: @escaping (String?) -> Void,
+        onWikiTrigger: ((NotesWikiLinkHelper.WikiLinkAutocompleteMatch?) -> Void)? = nil,
         onSplitBlock: @escaping ([InlineSpan], [InlineSpan]) -> Void,
         onMergePrevious: @escaping () -> Void,
         onMoveFocusUp: @escaping (CGFloat) -> Void,
@@ -308,6 +412,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         onMoveFocusRight: @escaping () -> Void = {},
         onIndentChange: @escaping (Int) -> Void,
         onPasteImages: @escaping ([PastedImageSource]) -> Void = { _ in },
+        onOpenWikiLink: ((String) -> Void)? = nil,
         onUndo: @escaping () -> Void,
         onRedo: @escaping () -> Void
     ) {
@@ -316,11 +421,14 @@ public struct InlineRichTextView: NSViewRepresentable {
         self.fontSize = fontSize
         self.fontWeight = fontWeight
         self.strikethroughAll = strikethroughAll
+        self.useSerifFont = useSerifFont
+        self.italicBase = italicBase
         self.theme = theme
         self.isFocused = isFocused
         self.focusRequestToken = focusRequestToken
         self.focusCaretTarget = focusCaretTarget
         self.isSlashMenuActive = isSlashMenuActive
+        self.isWikiMenuActive = isWikiMenuActive
         self.preserveSelectionWhenUnfocused = preserveSelectionWhenUnfocused
         self.onDidFocus = onDidFocus
         self.onShiftClickBlock = onShiftClickBlock
@@ -328,6 +436,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         self.onSelectionChange = onSelectionChange
         self.onPrefixConvert = onPrefixConvert
         self.onSlashTrigger = onSlashTrigger
+        self.onWikiTrigger = onWikiTrigger
         self.onSplitBlock = onSplitBlock
         self.onMergePrevious = onMergePrevious
         self.onMoveFocusUp = onMoveFocusUp
@@ -336,6 +445,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         self.onMoveFocusRight = onMoveFocusRight
         self.onIndentChange = onIndentChange
         self.onPasteImages = onPasteImages
+        self.onOpenWikiLink = onOpenWikiLink
         self.onUndo = onUndo
         self.onRedo = onRedo
     }
@@ -365,7 +475,9 @@ public struct InlineRichTextView: NSViewRepresentable {
             fontSize: fontSize,
             weight: fontWeight,
             theme: theme,
-            strikethroughAll: strikethroughAll
+            strikethroughAll: strikethroughAll,
+            useSerifFont: useSerifFont,
+            italicBase: italicBase
         )
         textView.textStorage?.setAttributedString(attr)
         textView.typingAttributes = defaultTypingAttributes()
@@ -377,6 +489,8 @@ public struct InlineRichTextView: NSViewRepresentable {
         coord.lastFontSize = fontSize
         coord.lastFontWeight = fontWeight
         coord.lastStrikethroughAll = strikethroughAll
+        coord.lastUseSerifFont = useSerifFont
+        coord.lastItalicBase = italicBase
         coord.lastThemeID = theme.id
 
         if isFocused && focusRequestToken != 0 {
@@ -419,6 +533,8 @@ public struct InlineRichTextView: NSViewRepresentable {
         let styleChanged = (coord.lastFontSize != fontSize)
             || (coord.lastFontWeight != fontWeight)
             || (coord.lastStrikethroughAll != strikethroughAll)
+            || (coord.lastUseSerifFont != useSerifFont)
+            || (coord.lastItalicBase != italicBase)
             || (coord.lastThemeID != theme.id)
         let spansChangedExternally = (coord.lastAppliedSpans != spans)
 
@@ -429,7 +545,9 @@ public struct InlineRichTextView: NSViewRepresentable {
                 fontSize: fontSize,
                 weight: fontWeight,
                 theme: theme,
-                strikethroughAll: strikethroughAll
+                strikethroughAll: strikethroughAll,
+                useSerifFont: useSerifFont,
+                italicBase: italicBase
             )
             nsView.textStorage?.setAttributedString(attr)
             nsView.typingAttributes = defaultTypingAttributes()
@@ -443,6 +561,8 @@ public struct InlineRichTextView: NSViewRepresentable {
             coord.lastFontSize = fontSize
             coord.lastFontWeight = fontWeight
             coord.lastStrikethroughAll = strikethroughAll
+            coord.lastUseSerifFont = useSerifFont
+            coord.lastItalicBase = italicBase
             coord.lastThemeID = theme.id
             nsView.syncTextContainerWidth()
             nsView.invalidateIntrinsicContentSize()
@@ -487,9 +607,16 @@ public struct InlineRichTextView: NSViewRepresentable {
 
     func defaultTypingAttributes() -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = fontSize >= 18 ? 3 : 5
+        paragraph.lineSpacing = NotesEditorTypography.lineSpacing(for: fontSize)
+        let font: NSFont
+        if useSerifFont {
+            font = NotesEditorTypography.serifNSFont(size: fontSize, weight: fontWeight, italic: italicBase)
+        } else {
+            let sys = NSFont.systemFont(ofSize: fontSize, weight: fontWeight)
+            font = italicBase ? NSFontManager.shared.convert(sys, toHaveTrait: .italicFontMask) : sys
+        }
         var attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: fontWeight),
+            .font: font,
             .foregroundColor: strikethroughAll ? theme.nsFgMutedColor : theme.nsFgOnBgColor,
             .paragraphStyle: paragraph
         ]
@@ -506,6 +633,8 @@ public struct InlineRichTextView: NSViewRepresentable {
         var lastFontSize: CGFloat = 0
         var lastFontWeight: NSFont.Weight = .regular
         var lastStrikethroughAll: Bool = false
+        var lastUseSerifFont: Bool = false
+        var lastItalicBase: Bool = false
         var lastThemeID: String = ""
         var lastHandledFocusToken: UInt64 = 0
 
@@ -566,8 +695,34 @@ public struct InlineRichTextView: NSViewRepresentable {
             if plain.hasPrefix("/") {
                 let query = String(plain.dropFirst())
                 parent.onSlashTrigger(query)
+                parent.onWikiTrigger?(nil)
             } else {
                 parent.onSlashTrigger(nil)
+                let wikiMatch = NotesWikiLinkHelper.activeAutocomplete(
+                    in: plain,
+                    caretUTF16: textView.selectedRange().location
+                )
+                parent.onWikiTrigger?(wikiMatch)
+            }
+
+            if let storage = textView.textStorage {
+                PageEditorPrefixHelper.refreshWikiLinkAttributes(
+                    in: storage,
+                    theme: parent.theme,
+                    strikethroughAll: parent.strikethroughAll
+                )
+            }
+
+            // Prevent transient wiki-link attributes from bleeding into newly typed characters after `]]`.
+            if let linkAttr = textView.typingAttributes[.link],
+               NotesWikiLinkHelper.wikiTitle(from: linkAttr) != nil {
+                var cleanTyping = textView.typingAttributes
+                cleanTyping.removeValue(forKey: .link)
+                cleanTyping.removeValue(forKey: .underlineStyle)
+                cleanTyping[.foregroundColor] = parent.strikethroughAll
+                    ? parent.theme.nsFgMutedColor
+                    : parent.theme.nsFgOnBgColor
+                textView.typingAttributes = cleanTyping
             }
 
             let updated = PageEditorPrefixHelper.spans(from: textView.attributedString())
@@ -577,12 +732,34 @@ public struct InlineRichTextView: NSViewRepresentable {
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
+            if !textView.hasMarkedText(),
+               let linkAttr = textView.typingAttributes[.link],
+               NotesWikiLinkHelper.wikiTitle(from: linkAttr) != nil {
+                var cleanTyping = textView.typingAttributes
+                cleanTyping.removeValue(forKey: .link)
+                cleanTyping.removeValue(forKey: .underlineStyle)
+                cleanTyping[.foregroundColor] = parent.strikethroughAll
+                    ? parent.theme.nsFgMutedColor
+                    : parent.theme.nsFgOnBgColor
+                textView.typingAttributes = cleanTyping
+            }
             if textView.window?.firstResponder === textView || parent.isFocused {
                 parent.onSelectionChange(textView.selectedRange())
+                if !textView.string.hasPrefix("/") {
+                    let wikiMatch = NotesWikiLinkHelper.activeAutocomplete(
+                        in: textView.string,
+                        caretUTF16: textView.selectedRange().location
+                    )
+                    parent.onWikiTrigger?(wikiMatch)
+                }
             }
         }
 
         public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            if let wikiTitle = NotesWikiLinkHelper.wikiTitle(from: link) {
+                parent.onOpenWikiLink?(wikiTitle)
+                return true
+            }
             if let url = link as? URL {
                 NSWorkspace.shared.open(url)
                 return true
@@ -595,6 +772,11 @@ public struct InlineRichTextView: NSViewRepresentable {
         }
 
         public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            // Preserve active IME / dead-key composition completely.
+            if textView.hasMarkedText() {
+                return false
+            }
+
             let nsString = textView.string as NSString
             let sel = textView.selectedRange()
 
@@ -625,8 +807,16 @@ public struct InlineRichTextView: NSViewRepresentable {
                 return true
             }
 
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if parent.isSlashMenuActive || parent.isWikiMenuActive {
+                    parent.onSlashTrigger(nil)
+                    parent.onWikiTrigger?(nil)
+                    return true
+                }
+            }
+
             if commandSelector == #selector(NSResponder.moveUp(_:)) {
-                if parent.isSlashMenuActive {
+                if parent.isSlashMenuActive || parent.isWikiMenuActive {
                     parent.onMoveFocusUp(0)
                     return true
                 }
@@ -637,7 +827,7 @@ public struct InlineRichTextView: NSViewRepresentable {
             }
 
             if commandSelector == #selector(NSResponder.moveDown(_:)) {
-                if parent.isSlashMenuActive {
+                if parent.isSlashMenuActive || parent.isWikiMenuActive {
                     parent.onMoveFocusDown(0)
                     return true
                 }
@@ -725,7 +915,7 @@ public final class BlockNSTextView: NSTextView {
     }
 
     public func measuredHeight(forWidth width: CGFloat) -> CGFloat {
-        let minHeight = ceil(baseFontSize * 1.48)
+        let minHeight = ceil(baseFontSize * 1.60)
         guard let tc = textContainer, let lm = layoutManager else {
             return minHeight
         }

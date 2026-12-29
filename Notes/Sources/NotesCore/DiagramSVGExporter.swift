@@ -72,11 +72,46 @@ public enum DiagramSVGExporter {
             case .diamond:
                 let pts = "\(fmt(x + node.width * 0.5)),\(fmt(y)) \(fmt(x + node.width)),\(fmt(y + node.height * 0.5)) \(fmt(x + node.width * 0.5)),\(fmt(y + node.height)) \(fmt(x)),\(fmt(y + node.height * 0.5))"
                 lines.append(#"  <polygon points="\#(pts)" fill="\#(fill)" fill-opacity="\#(fillOpacity)" stroke="\#(stroke)" stroke-width="\#(fmt(node.strokeWidth))" />"#)
+            case .linkedNote:
+                let cardFill = theme.surfaceFill
+                lines.append(#"  <rect x="\#(fmt(x))" y="\#(fmt(y))" width="\#(fmt(node.width))" height="\#(fmt(node.height))" rx="10" fill="\#(cardFill)" stroke="\#(stroke)" stroke-width="\#(fmt(node.strokeWidth))" />"#)
+                lines.append(#"  <rect x="\#(fmt(x))" y="\#(fmt(y))" width="\#(fmt(node.width))" height="4" rx="2" fill="\#(stroke)" />"#)
+            case .frame:
+                lines.append(#"  <rect x="\#(fmt(x))" y="\#(fmt(y))" width="\#(fmt(node.width))" height="\#(fmt(node.height))" rx="12" fill="\#(stroke)" fill-opacity="0.06" stroke="\#(stroke)" stroke-width="\#(fmt(node.strokeWidth))" stroke-dasharray="6 4" />"#)
             case .text:
                 break
             }
-            if !node.text.isEmpty {
-                lines.append(#"  <text x="\#(fmt(x + node.width * 0.5))" y="\#(fmt(y + node.height * 0.5 + node.fontSize * 0.35))" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="\#(fmt(node.fontSize))" fill="\#(theme.foreground)">\#(escapeXML(node.text))</text>"#)
+            if node.kind == .linkedNote {
+                let cardTitle: String
+                if !node.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    cardTitle = node.text
+                } else if let path = node.linkedNotePath {
+                    cardTitle = DiagramNoteLink.displayTitle(for: path)
+                } else {
+                    cardTitle = "Linked Note"
+                }
+                lines.append(#"  <text x="\#(fmt(x + 14))" y="\#(fmt(y + 28))" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-weight="600" font-size="\#(fmt(node.fontSize))" fill="\#(theme.foreground)">\#(escapeXML(cardTitle))</text>"#)
+                if let path = node.linkedNotePath, let loc = DiagramNoteLink.locationComponents(for: path) {
+                    let crumb = "\(loc.book) / \(loc.chapter)"
+                    lines.append(#"  <text x="\#(fmt(x + 14))" y="\#(fmt(y + 46))" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="10.5" fill="\#(theme.muted)">\#(escapeXML(crumb))</text>"#)
+                }
+            } else if node.kind == .frame, !node.text.isEmpty {
+                lines.append(#"  <text x="\#(fmt(x + 14))" y="\#(fmt(y + 24))" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-weight="600" font-size="\#(fmt(max(11, node.fontSize - 1)))" fill="\#(stroke)">\#(escapeXML(node.text))</text>"#)
+            } else if !node.text.isEmpty {
+                let textLines = node.text.components(separatedBy: "\n")
+                let cx = x + node.width * 0.5
+                if textLines.count == 1 {
+                    lines.append(#"  <text x="\#(fmt(cx))" y="\#(fmt(y + node.height * 0.5 + node.fontSize * 0.35))" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="\#(fmt(node.fontSize))" fill="\#(theme.foreground)">\#(escapeXML(node.text))</text>"#)
+                } else {
+                    let lineHeight = node.fontSize * 1.32
+                    let totalH = Double(textLines.count) * lineHeight
+                    let startY = y + (node.height - totalH) * 0.5 + node.fontSize
+                    let tspans = textLines.enumerated().map { idx, line in
+                        let dy = idx == 0 ? "0" : fmt(lineHeight)
+                        return #"<tspan x="\#(fmt(cx))" dy="\#(dy)">\#(escapeXML(line))</tspan>"#
+                    }.joined()
+                    lines.append(#"  <text x="\#(fmt(cx))" y="\#(fmt(startY))" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="\#(fmt(node.fontSize))" fill="\#(theme.foreground)">\#(tspans)</text>"#)
+                }
             }
         }
 

@@ -138,7 +138,12 @@ public enum DiagramGeometry {
     }
 
     public static func hitTestNode(at point: CGPoint, in nodes: [DiagramNode]) -> DiagramNode? {
+        // Test foreground/standard nodes before background container frames so clicking a child
+        // sitting inside a frame always selects the child, while empty frame area selects the frame.
         let sorted = nodes.sorted {
+            let lhsIsFrame = ($0.kind == .frame)
+            let rhsIsFrame = ($1.kind == .frame)
+            if lhsIsFrame != rhsIsFrame { return !lhsIsFrame }
             if $0.zIndex != $1.zIndex { return $0.zIndex > $1.zIndex }
             return $0.id > $1.id
         }
@@ -209,6 +214,76 @@ public enum DiagramGeometry {
             return CGRect(x: 0, y: 0, width: 400, height: 240)
         }
         return rect.insetBy(dx: -40, dy: -40)
+    }
+
+    /// Computes a clean, non-overlapping origin for appending a template or card to a diagram.
+    public static func suggestedAppendOrigin(in document: DiagramDocument) -> CGPoint {
+        guard !document.nodes.isEmpty else {
+            return CGPoint(x: 64, y: 64)
+        }
+        var raw = CGRect.null
+        for node in document.nodes {
+            raw = raw.union(node.frame)
+        }
+        let grid = document.canvas.gridSize
+        let x = snap(Double(raw.minX), gridSize: grid, enabled: document.canvas.snapToGrid)
+        let y = snap(Double(raw.maxY + 64), gridSize: grid, enabled: document.canvas.snapToGrid)
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Returns the IDs of all non-frame nodes whose geometric center sits inside `frame`.
+    public static func containedChildNodeIDs(inside frame: DiagramNode, among nodes: [DiagramNode]) -> Set<String> {
+        guard frame.kind == .frame else { return [] }
+        let container = frame.frame
+        var result: Set<String> = []
+        for candidate in nodes where candidate.id != frame.id && candidate.kind != .frame {
+            let center = CGPoint(x: candidate.frame.midX, y: candidate.frame.midY)
+            if container.contains(center) {
+                result.insert(candidate.id)
+            }
+        }
+        return result
+    }
+
+    /// Computes the inset world-space rectangle available for wrapped text inside a node.
+    public static func nodeTextBounds(for node: DiagramNode) -> CGRect {
+        let rect = node.frame
+        switch node.kind {
+        case .diamond:
+            let dx = min(rect.width * 0.22, max(12, rect.width * 0.22))
+            let dy = min(rect.height * 0.20, max(10, rect.height * 0.20))
+            return CGRect(
+                x: rect.minX + dx,
+                y: rect.minY + dy,
+                width: max(16, rect.width - dx * 2),
+                height: max(14, rect.height - dy * 2)
+            )
+        case .ellipse:
+            let dx = max(10, rect.width * 0.14)
+            let dy = max(8, rect.height * 0.12)
+            return CGRect(
+                x: rect.minX + dx,
+                y: rect.minY + dy,
+                width: max(16, rect.width - dx * 2),
+                height: max(14, rect.height - dy * 2)
+            )
+        case .frame:
+            return CGRect(
+                x: rect.minX + 12,
+                y: rect.minY + 8,
+                width: max(20, rect.width - 24),
+                height: min(26, max(18, rect.height - 16))
+            )
+        case .rect, .roundedRect, .note, .text, .linkedNote:
+            let dx: CGFloat = min(10, rect.width * 0.15)
+            let dy: CGFloat = min(6, rect.height * 0.15)
+            return CGRect(
+                x: rect.minX + dx,
+                y: rect.minY + dy,
+                width: max(16, rect.width - dx * 2),
+                height: max(14, rect.height - dy * 2)
+            )
+        }
     }
 
     public static func unitVector(from a: CGPoint, to b: CGPoint) -> CGPoint {
