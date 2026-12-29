@@ -349,4 +349,85 @@ struct PageEditorLogicTests {
             #expect(frame1.intersection(frame2).isEmpty, "frames overlap after live typing! frame1=\(frame1) frame2=\(frame2)")
         }
     }
+
+    @MainActor
+    @Test("NotesImagePasteboard extracts raw PNG, TIFF-to-PNG fallback, Finder multi-file URLs, and ignores non-image Finder icons")
+    func testNotesImagePasteboardExtractionAndCopy() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotesPasteboard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pngBytes = makeTestImageData(typeIdentifier: "public.png")
+        let jpgBytes = makeTestImageData(typeIdentifier: "public.jpeg")
+        let tiffBytes = makeTestImageData(typeIdentifier: "public.tiff")
+
+        // 1. Raw PNG clipboard data (e.g. screenshot)
+        let pbRaw = NSPasteboard.withUniqueName()
+        defer { pbRaw.releaseGlobally() }
+        pbRaw.clearContents()
+        pbRaw.setData(pngBytes, forType: .png)
+        let rawExtracted = NotesImagePasteboard.extractImages(from: pbRaw)
+        #expect(rawExtracted == [.data(pngBytes, preferredName: "pasted-image", fileExtension: "png")])
+
+        // 2. TIFF-only clipboard converts cleanly to PNG
+        let pbTiff = NSPasteboard.withUniqueName()
+        defer { pbTiff.releaseGlobally() }
+        pbTiff.clearContents()
+        pbTiff.setData(tiffBytes, forType: .tiff)
+        let tiffExtracted = NotesImagePasteboard.extractImages(from: pbTiff)
+        #expect(tiffExtracted.count == 1)
+        if case let .data(data, _, ext) = tiffExtracted.first {
+            #expect(ext == "png")
+            #expect(NotesLibraryStore.isValidImageData(data))
+        } else {
+            Issue.record("Expected PNG data from TIFF pasteboard")
+        }
+
+        // 3. Finder copy of JPEG + PNG puts BOTH fileURL and low-res TIFF icon -> must return fileURLs, NOT TIFF
+        let jpgURL = tmpDir.appendingPathComponent("photo.jpg")
+        let pngURL = tmpDir.appendingPathComponent("diagram.png")
+        try jpgBytes.write(to: jpgURL)
+        try pngBytes.write(to: pngURL)
+
+        let pbFinderImg = NSPasteboard.withUniqueName()
+        defer { pbFinderImg.releaseGlobally() }
+        pbFinderImg.clearContents()
+        let item1 = NSPasteboardItem()
+        item1.setString(jpgURL.absoluteString, forType: .fileURL)
+        item1.setData(tiffBytes, forType: .tiff)
+        let item2 = NSPasteboardItem()
+        item2.setString(pngURL.absoluteString, forType: .fileURL)
+        pbFinderImg.writeObjects([item1, item2])
+        let finderExtracted = NotesImagePasteboard.extractImages(from: pbFinderImg)
+        #expect(finderExtracted == [.fileURL(jpgURL.standardizedFileURL), .fileURL(pngURL.standardizedFileURL)])
+
+        // 4. Finder copy of a non-image .md file WITH a Finder TIFF icon must return [] (never paste doc icon!)
+        let mdURL = tmpDir.appendingPathComponent("readme.md")
+        try Data("# Hi".utf8).write(to: mdURL)
+        let pbFinderDoc = NSPasteboard.withUniqueName()
+        defer { pbFinderDoc.releaseGlobally() }
+        pbFinderDoc.clearContents()
+        let docItem = NSPasteboardItem()
+        docItem.setString(mdURL.absoluteString, forType: .fileURL)
+        docItem.setData(tiffBytes, forType: .tiff)
+        pbFinderDoc.writeObjects([docItem])
+        #expect(NotesImagePasteboard.extractImages(from: pbFinderDoc).isEmpty)
+
+        // 5. Corrupted fake.png file URL is rejected
+        let badPngURL = tmpDir.appendingPathComponent("corrupt.png")
+        try Data("broken".utf8).write(to: badPngURL)
+        let pbBad = NSPasteboard.withUniqueName()
+        defer { pbBad.releaseGlobally() }
+        pbBad.clearContents()
+        pbBad.writeObjects([badPngURL as NSURL])
+        #expect(NotesImagePasteboard.extractImages(from: pbBad).isEmpty)
+
+        // 6. copyImage round-trips into extractImages
+        let pbCopy = NSPasteboard.withUniqueName()
+        defer { pbCopy.releaseGlobally() }
+        #expect(NotesImagePasteboard.copyImage(at: pngURL, to: pbCopy) == true)
+        let copied = NotesImagePasteboard.extractImages(from: pbCopy)
+        #expect(copied.count == 1)
+    }
 }
