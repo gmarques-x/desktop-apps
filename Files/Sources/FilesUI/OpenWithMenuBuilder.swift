@@ -225,7 +225,8 @@ public enum TreeContextMenuFactory {
             : [entry.url]
 
         addItem("Open") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
+            guard !tab.isTransitioning else { return }
             if entry.isExpandable {
                 tab.navigate(to: .directory(entry.url))
             } else {
@@ -262,25 +263,25 @@ public enum TreeContextMenuFactory {
 
         if entry.isExpandable {
             addItem("Open in New Tab") {
-                store.activePaneID = pane.id
+                store.focusFilesPane(id: pane.id)
                 pane.addTab(location: .directory(entry.url))
             }
             addItem("Open in Split Pane") {
-                store.activePaneID = pane.id
+                store.focusFilesPane(id: pane.id)
                 store.splitActivePane(axis: .horizontal, location: .directory(entry.url))
             }
         }
 
         if entry.isPackage {
             addItem("Show Package Contents") {
-                store.activePaneID = pane.id
+                store.focusFilesPane(id: pane.id)
                 tab.navigate(to: .directory(entry.url))
             }
         }
 
         if tab.isSearchActive {
             addItem("Reveal Enclosing Folder") {
-                store.activePaneID = pane.id
+                store.focusFilesPane(id: pane.id)
                 let parent = entry.url.deletingLastPathComponent()
                 let targetID = entry.id
                 tab.navigate(to: .directory(parent))
@@ -290,7 +291,7 @@ public enum TreeContextMenuFactory {
 
         if entry.isSymlink, !entry.isBrokenSymlink {
             addItem("Reveal Symlink Target") {
-                store.activePaneID = pane.id
+                store.focusFilesPane(id: pane.id)
                 let resolved = entry.url.resolvingSymlinksInPath()
                 var isDir: ObjCBool = false
                 if FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir), isDir.boolValue {
@@ -306,7 +307,8 @@ public enum TreeContextMenuFactory {
         menu.addItem(.separator())
 
         addItem("Quick Look") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
+            guard !tab.isTransitioning else { return }
             if !tab.selectedIDs.contains(entry.id) {
                 tab.select(id: entry.id, extending: false, range: false)
             }
@@ -315,46 +317,110 @@ public enum TreeContextMenuFactory {
 
         if !entry.isExpandable {
             addItem("Edit Side-by-Side") {
-                store.activePaneID = pane.id
+                store.focusFilesPane(id: pane.id)
                 store.openExistingFileInEmbeddedEditor(url: entry.url, sourcePaneID: pane.id)
             }
         }
 
+        addItem("Open in Editor") {
+            store.focusFilesPane(id: pane.id)
+            let targets: [URL] = (tab.selectedIDs.contains(entry.id) && !tab.selectedURLs.isEmpty)
+                ? tab.selectedURLs
+                : [entry.url]
+            store.openInStandaloneEditor(urls: targets)
+        }
+
         addItem("Open in Rex Terminal") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             store.openInRexTerminal(url: entry.url)
         }
 
         menu.addItem(.separator())
 
         addItem("New Folder") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             store.promptNewFolderInActivePane()
         }
 
         addItem("New File") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             let targetDir = entry.isExpandable ? entry.url : entry.url.deletingLastPathComponent()
             store.openNewFileEditor(in: targetDir, sourcePaneID: pane.id)
         }
 
-        addItem("Rename") {
-            store.activePaneID = pane.id
-            pane.beginRename(entry: entry)
+        let isMultiSelection = tab.selectedIDs.contains(entry.id) && tab.selectedURLs.count > 1
+
+        if isMultiSelection {
+            addItem("Batch Rename \(tab.selectedURLs.count) Items…") {
+                store.focusFilesPane(id: pane.id)
+                store.openBatchRenameForSelected()
+            }
+        } else {
+            addItem("Rename") {
+                store.focusFilesPane(id: pane.id)
+                pane.beginRename(entry: entry)
+            }
         }
 
         addItem("Duplicate") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             if !tab.selectedIDs.contains(entry.id) {
                 tab.select(id: entry.id, extending: false, range: false)
             }
-            store.duplicateSelected()
+            _ = store.duplicateSelected()
+        }
+
+        addItem("Create Symbolic Link") {
+            store.focusFilesPane(id: pane.id)
+            if !tab.selectedIDs.contains(entry.id) {
+                tab.select(id: entry.id, extending: false, range: false)
+            }
+            store.createSymlinkForSelected()
+        }
+
+        menu.addItem(.separator())
+
+        addItem("Compress (.zip)") {
+            store.focusFilesPane(id: pane.id)
+            if !tab.selectedIDs.contains(entry.id) {
+                tab.select(id: entry.id, extending: false, range: false)
+            }
+            store.compressSelected()
+        }
+
+        if !entry.isExpandable, ArchiveFormat.detect(for: entry.url) != nil {
+            addItem("Extract Archive") {
+                store.focusFilesPane(id: pane.id)
+                store.extractArchive(at: entry.url)
+            }
+        }
+
+        if !isMultiSelection && !entry.isExpandable {
+            addItem("Calculate Checksums…") {
+                store.focusFilesPane(id: pane.id)
+                store.openChecksumForSelected(explicitURL: entry.url)
+            }
+        }
+
+        if tab.selectedIDs.contains(entry.id) && tab.selectedURLs.count == 2 {
+            addItem("Compare Selected…") {
+                store.focusFilesPane(id: pane.id)
+                store.openCompareForSelected()
+            }
+        }
+
+        addItem("Edit Permissions…") {
+            store.focusFilesPane(id: pane.id)
+            let targets: [URL] = (tab.selectedIDs.contains(entry.id) && !tab.selectedURLs.isEmpty)
+                ? tab.selectedURLs
+                : [entry.url]
+            store.openBulkPermissionsForSelected(explicitURLs: targets)
         }
 
         menu.addItem(.separator())
 
         addItem("Copy") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             if !tab.selectedIDs.contains(entry.id) {
                 tab.select(id: entry.id, extending: false, range: false)
             }
@@ -362,7 +428,7 @@ public enum TreeContextMenuFactory {
         }
 
         addItem("Cut") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             if !tab.selectedIDs.contains(entry.id) {
                 tab.select(id: entry.id, extending: false, range: false)
             }
@@ -373,34 +439,8 @@ public enum TreeContextMenuFactory {
             let canPaste = !FilesClipboard.shared.items.isEmpty
                 || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
             addItem("Paste into Folder", isEnabled: canPaste) {
-                store.activePaneID = pane.id
-                let resolved = FilesClipboard.shared.resolveForPaste()
-                guard !resolved.urls.isEmpty else { return }
-                let dest = entry.url
-                let sources = resolved.urls
-                let isCut = resolved.isCut
-                Task.detached(priority: .userInitiated) {
-                    let result = Result {
-                        if isCut {
-                            return try FileTreeService.moveItems(sources, to: dest)
-                        } else {
-                            return try FileTreeService.copyItems(sources, to: dest)
-                        }
-                    }
-                    await MainActor.run {
-                        switch result {
-                        case .success:
-                            if isCut {
-                                FilesClipboard.shared.clear()
-                                store.clipboardItems.removeAll()
-                                store.clipboardIsCut = false
-                            }
-                            store.reloadAllTabs()
-                        case let .failure(error):
-                            store.alertErrorMessage = error.localizedDescription
-                        }
-                    }
-                }
+                store.focusFilesPane(id: pane.id)
+                _ = store.paste(into: entry.url)
             }
         }
 
@@ -414,6 +454,12 @@ public enum TreeContextMenuFactory {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(paths, forType: .string)
+            store.showToast("Copied path")
+        }
+
+        addItem("Copy Relative Path") {
+            store.focusFilesPane(id: pane.id)
+            store.copySelectedRelativePaths(fallbackEntry: entry)
         }
 
         if entry.isExpandable {
@@ -432,11 +478,11 @@ public enum TreeContextMenuFactory {
         }
 
         addItem("Move to Trash") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             if !tab.selectedIDs.contains(entry.id) {
                 tab.select(id: entry.id, extending: false, range: false)
             }
-            store.trashSelected()
+            _ = store.trashSelected()
         }
 
         return TreeContextMenuController(menu: menu, retainedHandlers: handlers)
@@ -466,19 +512,19 @@ public enum TreeContextMenuFactory {
         }
 
         addItem("New Folder") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             store.promptNewFolderInActivePane()
         }
 
         addItem("New File") {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             store.openNewFileEditor(in: directoryURL, sourcePaneID: pane.id)
         }
 
         let canPaste = !FilesClipboard.shared.items.isEmpty
             || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         addItem("Paste", isEnabled: canPaste) {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             store.pasteIntoActivePane()
         }
 

@@ -1647,3 +1647,184 @@ struct EditorMarkdownPreviewTests {
         #expect(previewItem.keyEquivalentModifierMask == [.command, .shift])
     }
 }
+
+@Suite("EmbeddedEditorExternalConflict")
+struct EmbeddedEditorExternalConflictTests {
+    @MainActor
+    @Test("Detects external in-place edit, protects v2 on disk, and supports Cancel and Reload")
+    func detectsExternalInPlaceEditCancelAndReload() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("embedded-conflict-inplace-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fileURL = tmp.appendingPathComponent("note.txt")
+        try "version 1".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let model = EmbeddedEditorModel(targetDirectory: tmp, existingFileURL: fileURL, stateStore: stateStore)
+        #expect(model.text == "version 1")
+
+        // Local edit
+        model.text = "local edit"
+        #expect(model.isDirty)
+
+        // External in-place edit (preserves inode)
+        let fh = try FileHandle(forWritingTo: fileURL)
+        try fh.truncate(atOffset: 0)
+        try fh.write(contentsOf: Data("version 2 from external writer".utf8))
+        try fh.close()
+
+        // Saving must NOT silently overwrite v2
+        let result = model.saveWithResult()
+        guard case let .conflict(conflict) = result else {
+            Issue.record("Expected conflict, got \(result)")
+            return
+        }
+        #expect(conflict.kind == .modifiedExternally)
+        #expect(conflict.canReload == true)
+        #expect(model.externalConflict == conflict)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "version 2 from external writer")
+
+        // Cancel preserves local buffer and disk v2
+        model.cancelExternalConflict()
+        #expect(model.externalConflict == nil)
+        #expect(model.text == "local edit")
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "version 2 from external writer")
+
+        // Reload loads v2 and clears dirty flag
+        #expect(model.reloadFromDisk() == true)
+        #expect(model.text == "version 2 from external writer")
+        #expect(model.isDirty == false)
+    }
+
+    @MainActor
+    @Test("Detects atomic external replacement and supports explicit Overwrite and Save & Close")
+    func detectsExternalReplacementOverwriteAndSaveAndClose() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("embedded-conflict-replace-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fileURL = tmp.appendingPathComponent("doc.md")
+        try "v1".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let model = EmbeddedEditorModel(targetDirectory: tmp, existingFileURL: fileURL, stateStore: stateStore)
+        var closeCount = 0
+        model.onRequestClose = { closeCount += 1 }
+        model.text = "local v1.5"
+
+        // Atomic external replacement creates a new inode
+        try "external atomic v2".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        // saveAndClose must NOT close or overwrite on conflict
+        model.saveAndClose()
+        #expect(closeCount == 0)
+        #expect(model.pendingCloseAfterConflictResolution == true)
+        #expect(model.externalConflict?.kind == .replacedExternally)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "external atomic v2")
+
+        // Explicit overwrite writes local buffer and completes pending close
+        #expect(model.overwriteAfterConflict() == true)
+        #expect(closeCount == 1)
+        #expect(model.externalConflict == nil)
+        #expect(model.pendingCloseAfterConflictResolution == false)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "local v1.5")
+
+        // Subsequent save with no further external edits succeeds cleanly
+        model.text = "local v1.6"
+        #expect(model.save() == true)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "local v1.6")
+    }
+
+    @MainActor
+    @Test("Detects external deletion, supports Save As, and guards close/quit paths")
+    func detectsExternalDeletionSaveAsAndCloseQuitPaths() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("embedded-conflict-delete-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fileURL = tmp.appendingPathComponent("ephemeral.txt")
+        let altURL = tmp.appendingPathComponent("ephemeral-copy.txt")
+        try "original".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let model = EmbeddedEditorModel(targetDirectory: tmp, existingFileURL: fileURL, stateStore: stateStore)
+        var closeCount = 0
+        model.onRequestClose = { closeCount += 1 }
+        model.text = "rescued content"
+
+        // External deletion
+        try fm.removeItem(at: fileURL)
+
+        // Close/quit path with Cancel must block close and not recreate deleted file
+        let cancelledClose = model.resolveSaveForCloseOrQuit { conflict in
+            #expect(conflict.kind == .deletedExternally)
+            #expect(conflict.canReload == false)
+            return .cancel
+        }
+        #expect(cancelledClose == false)
+        #expect(!fm.fileExists(atPath: fileURL.path))
+
+        // Close/quit path with Save As writes to altURL and allows close
+        let savedAsClose = model.resolveSaveForCloseOrQuit { conflict in
+            #expect(conflict.kind == .deletedExternally)
+            return .saveAs(altURL)
+        }
+        #expect(savedAsClose == true)
+        #expect(!fm.fileExists(atPath: fileURL.path))
+        #expect(try String(contentsOf: altURL, encoding: .utf8) == "rescued content")
+        #expect(model.fileURL == altURL)
+        #expect(model.isDirty == false)
+
+        // Verify Reload in close/quit path reloads disk changes and aborts closing
+        try "disk v3".write(to: altURL, atomically: true, encoding: .utf8)
+        model.text = "local v4"
+        let reloadClose = model.resolveSaveForCloseOrQuit { _ in .reload }
+        #expect(reloadClose == false)
+        #expect(model.text == "disk v3")
+        #expect(try String(contentsOf: altURL, encoding: .utf8) == "disk v3")
+
+        // Verify Save As completes pending saveAndClose
+        try "disk v5".write(to: altURL, atomically: true, encoding: .utf8)
+        model.text = "local v6"
+        model.saveAndClose()
+        #expect(closeCount == 0)
+        #expect(model.pendingCloseAfterConflictResolution == true)
+        let altURL2 = tmp.appendingPathComponent("ephemeral-copy-2.txt")
+        #expect(model.saveAs(to: altURL2) == true)
+        #expect(closeCount == 1)
+        #expect(try String(contentsOf: altURL, encoding: .utf8) == "disk v5")
+        #expect(try String(contentsOf: altURL2, encoding: .utf8) == "local v6")
+    }
+
+    @MainActor
+    @Test("Detects external edit written by a separate OS process")
+    func detectsExternalEditFromSeparateProcess() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("embedded-conflict-proc-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fileURL = tmp.appendingPathComponent("shared.txt")
+        try "v1".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let stateStore = EditorStateStore(stateFileURL: tmp.appendingPathComponent("state.json"))
+        let model = EmbeddedEditorModel(targetDirectory: tmp, existingFileURL: fileURL, stateStore: stateStore)
+        model.text = "local edit"
+
+        // Spawn an external process to write v2 to the same file
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "printf 'v2-from-child-process' > \"$1\"", "sh", fileURL.path]
+        try proc.run()
+        proc.waitUntilExit()
+        #expect(proc.terminationStatus == 0)
+
+        #expect(model.save() == false)
+        #expect(model.externalConflict != nil)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == "v2-from-child-process")
+    }
+}

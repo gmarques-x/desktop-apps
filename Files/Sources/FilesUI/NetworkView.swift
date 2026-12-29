@@ -109,14 +109,13 @@ public struct NetworkView: View {
                         ForEach(monitor.discoveredHosts) { entry in
                             NetworkRowButton(
                                 entry: entry,
-                                icon: "server.rack",
-                                tint: theme.statusForegroundColor(for: .purple),
-                                tintFill: theme.purpleColor,
+                                icon: entry.isSFTP ? "terminal" : "server.rack",
+                                tint: theme.statusForegroundColor(for: entry.isSFTP ? .aqua : .purple),
+                                tintFill: entry.isSFTP ? theme.aquaColor : theme.purpleColor,
+                                actionBadge: entry.isSFTP ? "Open SFTP" : "Mount",
                                 theme: theme
                             ) {
-                                if let url = entry.mountURL {
-                                    store.presentMountShareSheet(prefillAddress: url.absoluteString, prefillName: entry.name)
-                                }
+                                store.handleNetworkEntry(entry, in: tab)
                             }
                         }
                     }
@@ -135,6 +134,7 @@ private struct NetworkRowButton: View {
     let icon: String
     let tint: Color
     let tintFill: Color
+    var actionBadge: String? = nil
     let theme: DotfilesThemePalette
     let action: () -> Void
 
@@ -147,6 +147,7 @@ private struct NetworkRowButton: View {
                 icon: icon,
                 tint: tint,
                 tintFill: tintFill,
+                actionBadge: actionBadge,
                 isHovered: hoverModel.isHovered,
                 theme: theme
             )
@@ -162,6 +163,7 @@ private struct NetworkRowContent: View {
     let icon: String
     let tint: Color
     let tintFill: Color
+    let actionBadge: String?
     let isHovered: Bool
     let theme: DotfilesThemePalette
 
@@ -190,6 +192,10 @@ private struct NetworkRowContent: View {
             }
 
             Spacer()
+
+            if let actionBadge {
+                DotfilesStatusPill(actionBadge, semantic: entry.isSFTP ? .aqua : .neutral, theme: theme)
+            }
 
             Image(systemName: "chevron.right")
                 .font(.system(size: 10, weight: .semibold))

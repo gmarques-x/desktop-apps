@@ -217,6 +217,7 @@ private struct SplitDividerHandle: View {
             ) {
                 store.rootNode = store.rootNode.updatingRatio(splitID: divider.id, ratio: 0.5)
             }
+            store.scheduleSessionSave()
         }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .named("workspace"))
@@ -241,6 +242,7 @@ private struct SplitDividerHandle: View {
                 }
                 .onEnded { _ in
                     store.activeDividerDragSplitID = nil
+                    store.scheduleSessionSave()
                 }
         )
     }

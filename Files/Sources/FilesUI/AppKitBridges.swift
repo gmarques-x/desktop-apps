@@ -742,6 +742,38 @@ public final class TreeRowFrameRegistry {
         }
         return match
     }
+
+    /// Returns the row ID closest to the top edge of the currently visible viewport
+    /// so session capture preserves exact scroll position even when nothing is selected.
+    public func topmostVisibleRowID() -> String? {
+        var bestID: String?
+        var bestTopScore: CGFloat = -CGFloat.greatestFiniteMagnitude
+        var staleKeys: [String] = []
+
+        for (id, box) in entries {
+            guard let view = box.view else {
+                staleKeys.append(id)
+                continue
+            }
+            guard let window = view.window, !view.isHiddenOrHasHiddenAncestor else {
+                continue
+            }
+            let visibleInView = view.visibleRect
+            guard !visibleInView.isEmpty, visibleInView.height >= 2 else { continue }
+            let frameInWindow = view.convert(visibleInView, to: nil)
+            // In AppKit window coordinates (origin at bottom-left), higher maxY means closer to the top of the viewport.
+            guard frameInWindow.maxY <= window.frame.height + 2 else { continue }
+            if frameInWindow.maxY > bestTopScore {
+                bestTopScore = frameInWindow.maxY
+                bestID = id
+            }
+        }
+
+        for key in staleKeys {
+            entries.removeValue(forKey: key)
+        }
+        return bestID
+    }
 }
 
 /// Passive, hit-test-transparent NSView placed in each row's background to register its live bounds.
@@ -810,9 +842,9 @@ public struct TreeRowFrameAnchor: NSViewRepresentable {
     }
 }
 
-/// Single pane-level AppKit mouse & context-menu bridge for `TreeBrowserView`.
+/// Single pane-level AppKit mouse, multi-file drag, & context-menu bridge for `TreeBrowserView`.
 /// Reads `NSEvent.modifierFlags` directly at `mouseDown` so Shift+Click, Cmd+Click,
-/// Cmd+Shift+Click, double-click, empty-space deselection, and native lazy `NSMenu`
+/// Cmd+Shift+Click, double-click, multi-file drag sessions, empty-space deselection, and native lazy `NSMenu`
 /// right-click (including Open With) work without SwiftUI gesture conflicts.
 public struct TreeBrowserMouseBridge: NSViewRepresentable {
     var isEnabled: Bool
@@ -823,6 +855,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
     var onRowDeferredPlainClick: (String) -> Void
     var onRowDoubleClick: (String) -> Void
     var onEmptySpaceClick: () -> Void
+    var onBeginMultiFileDrag: ((String) -> [URL])?
     var onContextMenu: (String?) -> TreeContextMenuController?
 
     public init(
@@ -832,6 +865,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
         onRowDeferredPlainClick: @escaping (String) -> Void,
         onRowDoubleClick: @escaping (String) -> Void,
         onEmptySpaceClick: @escaping () -> Void,
+        onBeginMultiFileDrag: ((String) -> [URL])? = nil,
         onContextMenu: @escaping (String?) -> TreeContextMenuController?
     ) {
         self.isEnabled = isEnabled
@@ -840,6 +874,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
         self.onRowDeferredPlainClick = onRowDeferredPlainClick
         self.onRowDoubleClick = onRowDoubleClick
         self.onEmptySpaceClick = onEmptySpaceClick
+        self.onBeginMultiFileDrag = onBeginMultiFileDrag
         self.onContextMenu = onContextMenu
     }
 
@@ -864,25 +899,35 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
         view.onRowDeferredPlainClick = onRowDeferredPlainClick
         view.onRowDoubleClick = onRowDoubleClick
         view.onEmptySpaceClick = onEmptySpaceClick
+        view.onBeginMultiFileDrag = onBeginMultiFileDrag
         view.onContextMenu = onContextMenu
     }
 
-    public final class BridgeNSView: NSView {
+    public final class BridgeNSView: NSView, NSDraggingSource {
         var isEnabled = true
         var rowRegistry: TreeRowFrameRegistry?
         var onRowMouseDown: ((String, NSEvent.ModifierFlags) -> Bool)?
         var onRowDeferredPlainClick: ((String) -> Void)?
         var onRowDoubleClick: ((String) -> Void)?
         var onEmptySpaceClick: (() -> Void)?
+        var onBeginMultiFileDrag: ((String) -> [URL])?
         var onContextMenu: ((String?) -> TreeContextMenuController?)?
 
         nonisolated(unsafe) private var monitor: Any?
         private var pendingPlainDeselectRowID: String?
+        private var dragCandidateRowID: String?
         private var pendingMouseDownPoint: NSPoint = .zero
         private var activeMenuController: TreeContextMenuController?
 
         public override func hitTest(_ point: NSPoint) -> NSView? {
             nil
+        }
+
+        public func draggingSession(
+            _ session: NSDraggingSession,
+            sourceOperationMaskFor context: NSDraggingContext
+        ) -> NSDragOperation {
+            [.move, .copy]
         }
 
         public override func viewDidMoveToWindow() {
@@ -897,7 +942,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
         private func startMonitoring() {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]
+                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]
             ) { [weak self] event in
                 guard let self else { return event }
                 return self.handle(event)
@@ -928,10 +973,12 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
                 let localPt = convert(event.locationInWindow, from: nil)
                 guard bounds.contains(localPt) else {
                     pendingPlainDeselectRowID = nil
+                    dragCandidateRowID = nil
                     return event
                 }
                 if isInteractiveAppKitControl(win.contentView?.hitTest(event.locationInWindow)) {
                     pendingPlainDeselectRowID = nil
+                    dragCandidateRowID = nil
                     return event
                 }
                 if let responder = win.firstResponder, responder is NSTextView {
@@ -945,6 +992,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
 
                 if isCtrl && !isCmd && !isShift {
                     pendingPlainDeselectRowID = nil
+                    dragCandidateRowID = nil
                     scheduleContextMenu(for: event)
                     return nil
                 }
@@ -952,28 +1000,64 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
                 if let hit = rowRegistry?.hitTest(windowPoint: event.locationInWindow) {
                     if hit.isOnDisclosureChevron {
                         pendingPlainDeselectRowID = nil
+                        dragCandidateRowID = nil
                         return event
                     }
                     if event.clickCount >= 2 && !isShift && !isCmd {
                         pendingPlainDeselectRowID = nil
+                        dragCandidateRowID = nil
                         onRowDoubleClick?(hit.rowID)
                         return nil
                     }
                     let shouldDeferCollapse = onRowMouseDown?(hit.rowID, flags) ?? false
-                    if shouldDeferCollapse {
-                        pendingPlainDeselectRowID = hit.rowID
-                        pendingMouseDownPoint = event.locationInWindow
-                    } else {
-                        pendingPlainDeselectRowID = nil
-                    }
+                    pendingMouseDownPoint = event.locationInWindow
+                    dragCandidateRowID = hit.rowID
+                    pendingPlainDeselectRowID = shouldDeferCollapse ? hit.rowID : nil
                     return event
                 }
 
                 pendingPlainDeselectRowID = nil
+                dragCandidateRowID = nil
                 onEmptySpaceClick?()
                 return event
 
+            case .leftMouseDragged:
+                guard let rowID = dragCandidateRowID else { return event }
+                let dx = event.locationInWindow.x - pendingMouseDownPoint.x
+                let dy = event.locationInWindow.y - pendingMouseDownPoint.y
+                guard hypot(dx, dy) >= 5.0 else { return event }
+
+                dragCandidateRowID = nil
+                pendingPlainDeselectRowID = nil
+
+                let urls = onBeginMultiFileDrag?(rowID) ?? []
+                guard !urls.isEmpty else { return event }
+
+                let localOrigin = convert(event.locationInWindow, from: nil)
+                var draggingItems: [NSDraggingItem] = []
+                draggingItems.reserveCapacity(urls.count)
+                for (index, url) in urls.enumerated() {
+                    let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                    let icon = NSWorkspace.shared.icon(forFile: url.path)
+                    let iconSize: CGFloat = 24
+                    icon.size = NSSize(width: iconSize, height: iconSize)
+                    let offset = CGFloat(min(index, 3)) * 3.0
+                    let frame = NSRect(
+                        x: localOrigin.x - iconSize / 2 + offset,
+                        y: localOrigin.y - iconSize / 2 - offset,
+                        width: iconSize,
+                        height: iconSize
+                    )
+                    item.setDraggingFrame(frame, contents: icon)
+                    draggingItems.append(item)
+                }
+
+                let session = beginDraggingSession(with: draggingItems, event: event, source: self)
+                session.draggingFormation = .pile
+                return nil
+
             case .leftMouseUp:
+                dragCandidateRowID = nil
                 if let pendingID = pendingPlainDeselectRowID {
                     pendingPlainDeselectRowID = nil
                     let dx = event.locationInWindow.x - pendingMouseDownPoint.x
@@ -995,6 +1079,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
                     return event
                 }
                 pendingPlainDeselectRowID = nil
+                dragCandidateRowID = nil
                 scheduleContextMenu(for: event)
                 return nil
 
@@ -1021,6 +1106,7 @@ public struct TreeBrowserMouseBridge: NSViewRepresentable {
 
         func stopMonitoring() {
             pendingPlainDeselectRowID = nil
+            dragCandidateRowID = nil
             activeMenuController = nil
             if let monitor {
                 NSEvent.removeMonitor(monitor)

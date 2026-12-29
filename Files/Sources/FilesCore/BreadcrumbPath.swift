@@ -16,6 +16,18 @@ public struct BreadcrumbSegment: Identifiable, Equatable, Sendable {
     }
 }
 
+public enum BreadcrumbDisplayItem: Identifiable, Equatable, Sendable {
+    case segment(BreadcrumbSegment, isActive: Bool, isParent: Bool)
+    case collapsedMenu(id: String, hiddenSegments: [BreadcrumbSegment])
+
+    public var id: String {
+        switch self {
+        case let .segment(seg, _, _): return seg.id
+        case let .collapsedMenu(id, _): return id
+        }
+    }
+}
+
 public enum BreadcrumbBuilder {
     public static func segments(
         for url: URL,
@@ -65,6 +77,86 @@ public enum BreadcrumbBuilder {
         }
 
         return result
+    }
+
+    /// Builds a breadcrumb display list that ALWAYS keeps the active location and its immediate parent
+    /// visible on the trailing end, collapsing intermediate ancestors into an ellipsis menu when
+    /// `segments` exceed `maxVisibleSegments` or `availableWidth`.
+    public static func compactDisplayItems(
+        from segments: [BreadcrumbSegment],
+        availableWidth: Double,
+        keepLeadingRoot: Bool = true
+    ) -> [BreadcrumbDisplayItem] {
+        guard !segments.isEmpty else { return [] }
+        if segments.count <= 2 {
+            return segments.enumerated().map { idx, seg in
+                .segment(seg, isActive: idx == segments.count - 1, isParent: segments.count == 2 && idx == 0)
+            }
+        }
+
+        func estimatedWidth(of seg: BreadcrumbSegment) -> Double {
+            let title = seg.isHome ? "~" : seg.title
+            let iconExtra: Double = seg.isSystemRoot ? 14 : 0
+            return min(160, Double(title.count) * 6.8 + 14 + iconExtra)
+        }
+        let chevronWidth: Double = 14
+        let ellipsisWidth: Double = 26
+
+        let fullWidth = segments.reduce(0.0) { $0 + estimatedWidth(of: $1) }
+            + Double(max(0, segments.count - 1)) * chevronWidth
+        if fullWidth <= availableWidth {
+            return segments.enumerated().map { idx, seg in
+                .segment(seg, isActive: idx == segments.count - 1, isParent: idx == segments.count - 2)
+            }
+        }
+
+        // Always keep trailing [parent, active]
+        let active = segments[segments.count - 1]
+        let parent = segments[segments.count - 2]
+        let trailingMandatoryWidth = estimatedWidth(of: active) + estimatedWidth(of: parent) + chevronWidth
+
+        // Decide whether leading root fits alongside ellipsis + parent + active
+        let first = segments[0]
+        let leadingWidth = estimatedWidth(of: first) + chevronWidth
+        let includeLeading = keepLeadingRoot
+            && segments.count >= 4
+            && (leadingWidth + ellipsisWidth + chevronWidth + trailingMandatoryWidth <= availableWidth)
+
+        let prefixStart = includeLeading ? 1 : 0
+        var remainingBudget = availableWidth
+            - trailingMandatoryWidth
+            - (includeLeading ? leadingWidth : 0)
+            - (ellipsisWidth + chevronWidth)
+
+        // Include as many additional trailing ancestors before `parent` as fit
+        var extraTrailing: [BreadcrumbSegment] = []
+        var hiddenEndIndex = segments.count - 2
+        while hiddenEndIndex > prefixStart {
+            let candidate = segments[hiddenEndIndex - 1]
+            let cost = estimatedWidth(of: candidate) + chevronWidth
+            if cost <= remainingBudget {
+                extraTrailing.insert(candidate, at: 0)
+                remainingBudget -= cost
+                hiddenEndIndex -= 1
+            } else {
+                break
+            }
+        }
+
+        let hidden = Array(segments[prefixStart..<hiddenEndIndex])
+        var items: [BreadcrumbDisplayItem] = []
+        if includeLeading {
+            items.append(.segment(first, isActive: false, isParent: false))
+        }
+        if !hidden.isEmpty {
+            items.append(.collapsedMenu(id: "collapsed-\(hidden.first?.id ?? "")-\(hidden.count)", hiddenSegments: hidden))
+        }
+        for seg in extraTrailing {
+            items.append(.segment(seg, isActive: false, isParent: false))
+        }
+        items.append(.segment(parent, isActive: false, isParent: true))
+        items.append(.segment(active, isActive: true, isParent: false))
+        return items
     }
 
     private static func normalize(_ url: URL) -> URL {

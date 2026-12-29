@@ -4,7 +4,9 @@ import Observation
 
 public enum NetworkMountError: LocalizedError, Sendable {
     case invalidAddress(String)
+    case embeddedCredentialsNotAllowed
     case unsupportedScheme(String)
+    case sftpRequiresClientHandoff(String)
     case cancelled
     case mountFailed(Int32)
     case noMountpointReturned
@@ -13,8 +15,12 @@ public enum NetworkMountError: LocalizedError, Sendable {
         switch self {
         case let .invalidAddress(raw):
             return "Invalid server address: “\(raw)”."
+        case .embeddedCredentialsNotAllowed:
+            return "Do not include username or password in the server URL. Enter credentials in the Username and Password fields."
         case let .unsupportedScheme(scheme):
             return "Unsupported protocol “\(scheme)”. Use smb://, afp://, nfs://, cifs://, or webdav://."
+        case let .sftpRequiresClientHandoff(address):
+            return "SFTP (\(address)) cannot be mounted via macOS NetFS. Open it with an SFTP client or Terminal instead."
         case .cancelled:
             return nil
         case let .mountFailed(status):
@@ -30,7 +36,22 @@ public enum NetworkMountError: LocalizedError, Sendable {
 }
 
 public enum NetworkMountService {
-    private static let supportedSchemes: Set<String> = ["smb", "afp", "nfs", "cifs", "http", "https", "webdav"]
+    public static func validateMountAddress(_ address: String) throws -> URL {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if NetworkShareAddress.hasEmbeddedCredentials(trimmed) {
+            throw NetworkMountError.embeddedCredentialsNotAllowed
+        }
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), url.host != nil else {
+            throw NetworkMountError.invalidAddress(trimmed)
+        }
+        if scheme == "sftp" || scheme == "ssh" {
+            throw NetworkMountError.sftpRequiresClientHandoff(NetworkShareAddress.stripEmbeddedCredentials(from: trimmed))
+        }
+        guard NetworkShareAddress.mountableSchemes.contains(scheme) else {
+            throw NetworkMountError.unsupportedScheme(scheme)
+        }
+        return url
+    }
 
     public static func mount(
         address: String,
@@ -38,13 +59,7 @@ public enum NetworkMountService {
         password: String? = nil,
         useGuest: Bool = false
     ) async throws -> URL {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), url.host != nil else {
-            throw NetworkMountError.invalidAddress(trimmed)
-        }
-        guard supportedSchemes.contains(scheme) else {
-            throw NetworkMountError.unsupportedScheme(scheme)
-        }
+        let url = try validateMountAddress(address)
 
         let cleanUser = username?.trimmingCharacters(in: .whitespacesAndNewlines)
         let userCF: CFString? = (useGuest || cleanUser?.isEmpty != false) ? nil : (cleanUser! as CFString)
@@ -91,10 +106,52 @@ public enum NetworkMountService {
     }
 }
 
+public struct SFTPHandoffTarget: Equatable, Sendable {
+    public let host: String
+    public let port: Int
+    public let url: URL
+
+    public init(host: String, port: Int = 22) {
+        let sanitized = Self.sanitizeHost(host)
+        self.host = sanitized
+        self.port = (port > 0 && port <= 65535) ? port : 22
+        let portPart = (self.port != 22) ? ":\(self.port)" : ""
+        self.url = URL(string: "sftp://\(sanitized)\(portPart)") ?? URL(string: "sftp://localhost")!
+    }
+
+    public static func sanitizeHost(_ raw: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]")
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Take only the leading valid host prefix (stopping before whitespace or shell metacharacters)
+        var out = ""
+        for scalar in trimmed.unicodeScalars {
+            if allowed.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+            } else {
+                break
+            }
+        }
+        return out.isEmpty ? "localhost" : out
+    }
+
+    public var cliCommand: String {
+        if port != 22 {
+            return "sftp -P \(port) \(host)"
+        }
+        return "sftp \(host)"
+    }
+}
+
 public struct NetworkEntry: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case mountedVolume(URL)
         case bonjourHost(host: String, scheme: String, port: Int)
+    }
+
+    public enum ConnectionAction: Equatable, Sendable {
+        case openMountedVolume(URL)
+        case mountNetFS(address: String, displayName: String)
+        case sftpHandoff(SFTPHandoffTarget)
     }
 
     public let id: String
@@ -106,7 +163,12 @@ public struct NetworkEntry: Identifiable, Equatable, Sendable {
         self.id = id
         self.name = name
         self.kind = kind
-        self.subtitle = subtitle
+        // Never expose embedded credentials in subtitles
+        if subtitle.contains("://") {
+            self.subtitle = NetworkShareAddress.stripEmbeddedCredentials(from: subtitle)
+        } else {
+            self.subtitle = subtitle
+        }
     }
 
     public var mountURL: URL? {
@@ -118,6 +180,25 @@ public struct NetworkEntry: Identifiable, Equatable, Sendable {
             let portPart = (port > 0 && port != defaultPort) ? ":\(port)" : ""
             return URL(string: "\(scheme)://\(host)\(portPart)")
         }
+    }
+
+    public var connectionAction: ConnectionAction {
+        switch kind {
+        case let .mountedVolume(url):
+            return .openMountedVolume(url)
+        case let .bonjourHost(host, scheme, port):
+            let lower = scheme.lowercased()
+            if lower == "sftp" || lower == "ssh" {
+                return .sftpHandoff(SFTPHandoffTarget(host: host, port: port > 0 ? port : 22))
+            }
+            let addr = mountURL?.absoluteString ?? "\(lower)://\(host)"
+            return .mountNetFS(address: addr, displayName: name)
+        }
+    }
+
+    public var isSFTP: Bool {
+        if case .sftpHandoff = connectionAction { return true }
+        return false
     }
 
     public func matchesAddress(_ address: String) -> Bool {
@@ -153,7 +234,7 @@ public final class NetworkDiscoveryMonitor: NSObject, NetServiceBrowserDelegate,
     private static let serviceTypes: [(type: String, scheme: String, label: String)] = [
         ("_smb._tcp.", "smb", "SMB File Server"),
         ("_afpovertcp._tcp.", "afp", "AFP File Server"),
-        ("_sftp-ssh._tcp.", "sftp", "SFTP Server")
+        ("_sftp-ssh._tcp.", "sftp", "SFTP Server (External Client / Terminal)")
     ]
 
     public override init() {
@@ -178,7 +259,10 @@ public final class NetworkDiscoveryMonitor: NSObject, NetServiceBrowserDelegate,
                 continue
             }
             let name = values.volumeLocalizedName ?? values.volumeName ?? url.lastPathComponent
-            let subtitle = values.volumeURLForRemounting?.absoluteString ?? url.path
+            let rawSubtitle = values.volumeURLForRemounting?.absoluteString ?? url.path
+            let subtitle = rawSubtitle.contains("://")
+                ? NetworkShareAddress.stripEmbeddedCredentials(from: rawSubtitle)
+                : rawSubtitle
             entries.append(NetworkEntry(
                 id: "mount.\(url.path)",
                 name: name,
@@ -244,7 +328,7 @@ public final class NetworkDiscoveryMonitor: NSObject, NetServiceBrowserDelegate,
                 label = "AFP File Server"
             default:
                 scheme = "sftp"
-                label = "SFTP Server"
+                label = "SFTP Server • External Client / Terminal"
             }
 
             let id = "bonjour.\(scheme).\(serviceName)"
@@ -252,7 +336,7 @@ public final class NetworkDiscoveryMonitor: NSObject, NetServiceBrowserDelegate,
                 self.hostEntriesByID[id] = NetworkEntry(
                     id: id,
                     name: serviceName,
-                    kind: .bonjourHost(host: "\(serviceName).local", scheme: scheme, port: 0),
+                    kind: .bonjourHost(host: "\(serviceName).local", scheme: scheme, port: scheme == "sftp" ? 22 : 0),
                     subtitle: label
                 )
                 self.rebuildHostList()
@@ -281,10 +365,12 @@ public final class NetworkDiscoveryMonitor: NSObject, NetServiceBrowserDelegate,
         MainActor.assumeIsolated {
             guard let hostName, !hostName.isEmpty else { return }
             let scheme = serviceType == "_smb._tcp." ? "smb" : (serviceType == "_afpovertcp._tcp." ? "afp" : "sftp")
-            let label = serviceType == "_smb._tcp." ? "SMB • \(hostName)" : (serviceType == "_afpovertcp._tcp." ? "AFP • \(hostName)" : "SFTP • \(hostName)")
+            let cleanedHost = hostName.hasSuffix(".") ? String(hostName.dropLast()) : hostName
+            let label = serviceType == "_smb._tcp."
+                ? "SMB • \(cleanedHost)"
+                : (serviceType == "_afpovertcp._tcp." ? "AFP • \(cleanedHost)" : "SFTP • \(cleanedHost) • External Client / Terminal")
 
             let id = "bonjour.\(scheme).\(serviceName)"
-            let cleanedHost = hostName.hasSuffix(".") ? String(hostName.dropLast()) : hostName
             self.hostEntriesByID[id] = NetworkEntry(
                 id: id,
                 name: serviceName,

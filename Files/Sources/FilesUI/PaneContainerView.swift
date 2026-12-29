@@ -30,19 +30,26 @@ public struct PaneContainerView: View {
         self.isFocused = isFocused
     }
 
+    private var isCompactQuad: Bool {
+        store.isQuadLayout || paneWidth < 360
+    }
+
     public var body: some View {
         let hasMultipleVisibleSides = (store.embeddedEditorSession != nil) || (store.panes.count > 1)
         let showFocusRing = isDraggingSelf || (isFocused && hasMultipleVisibleSides)
         let activeTab = pane.activeTab
 
         VStack(spacing: 0) {
-            // 1. Tab bar (with drag-to-swap grip & draggable empty space — NO split buttons here)
-            PaneTabBarView(store: store, pane: pane, theme: theme)
+            PaneTabBarView(store: store, pane: pane, theme: theme, isCompactQuad: isCompactQuad)
 
-            // 2. Path bar (leading copy button + compact breadcrumbs + click empty space to edit)
-            PathBarView(store: store, pane: pane, theme: theme)
+            PathBarView(
+                store: store,
+                pane: pane,
+                theme: theme,
+                isFocused: isFocused,
+                isCompactQuad: isCompactQuad
+            )
 
-            // 3. Content (tree file structure OR virtual Network view)
             Group {
                 switch activeTab.location {
                 case .directory:
@@ -52,7 +59,8 @@ public struct PaneContainerView: View {
                         tab: activeTab,
                         theme: theme,
                         paneWidth: paneWidth,
-                        isInteractionEnabled: !isHiddenByZoom && !store.dragController.isDragging
+                        isInteractionEnabled: !isHiddenByZoom && !store.dragController.isDragging,
+                        isCompactQuad: isCompactQuad
                     )
                 case .network:
                     NetworkView(store: store, tab: activeTab, theme: theme)
@@ -60,7 +68,6 @@ public struct PaneContainerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // 4. Compact status bar
             statusBar(tab: activeTab)
         }
         .background(theme.bgColor)
@@ -70,8 +77,8 @@ public struct PaneContainerView: View {
                 .strokeBorder(
                     isDraggingSelf
                         ? theme.accentColor
-                        : (showFocusRing ? theme.accentColor.opacity(0.65) : theme.cardBorderColor),
-                    lineWidth: isDraggingSelf ? 2 : (showFocusRing ? 1.25 : 1)
+                        : (showFocusRing ? theme.accentColor.opacity(0.75) : theme.cardBorderColor),
+                    lineWidth: isDraggingSelf ? 2 : (showFocusRing ? 1.5 : 1)
                 )
         )
         .background(
@@ -87,8 +94,9 @@ public struct PaneContainerView: View {
         let selectedCount = selectedEntries.count
         let selectedBytes = selectedEntries.compactMap(\.size).reduce(0, +)
         let isTrash = tab.location.isTrash()
+        let activeTransfer = store.operations.primaryActiveJob
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: isCompactQuad ? 5 : 8) {
             if tab.location.isNetwork {
                 let count = store.networkMonitor.mountedShares.count + store.networkMonitor.discoveredHosts.count
                 Text("\(count) network item\(count == 1 ? "" : "s")")
@@ -101,15 +109,15 @@ public struct PaneContainerView: View {
                         .foregroundStyle(theme.fgMutedColor)
                 } else {
                     let count = tab.searchResults.count
-                    Text(tab.searchReachedLimit ? "\(count)+ search results" : "\(count) search result\(count == 1 ? "" : "s")")
+                    Text(tab.searchReachedLimit ? "\(count)+ results" : "\(count) result\(count == 1 ? "" : "s")")
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
                 }
             } else if selectedCount > 0 {
-                Text("\(selectedCount) of \(totalItems) selected")
+                Text(isCompactQuad ? "\(selectedCount)/\(totalItems) sel" : "\(selectedCount) of \(totalItems) selected")
                     .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(theme.fgOnBgDimColor)
-                if selectedBytes > 0 {
+                if selectedBytes > 0 || selectedEntries.contains(where: { !$0.isExpandable }) {
                     Text("• \(FilesFormatters.formatSize(selectedBytes))")
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
@@ -120,13 +128,66 @@ public struct PaneContainerView: View {
                     .foregroundStyle(theme.fgMutedColor)
             }
 
-            Spacer()
+            if !isCompactQuad, let branch = tab.gitSnapshot?.branchName, !branch.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(branch)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(theme.statusForegroundColor(for: .aqua))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(theme.aquaColor.opacity(0.14)))
+            }
 
-            if FilesClipboard.shared.isCut && !FilesClipboard.shared.items.isEmpty {
+            Spacer(minLength: 4)
+
+            // Active transfer progress indicator (or recent issues pill) in status bar
+            if let job = activeTransfer, isFocused {
+                Button {
+                    store.operations.isTransferPopoverOpen = true
+                } label: {
+                    HStack(spacing: 5) {
+                        ProgressView(value: job.progress.fractionCompleted)
+                            .progressViewStyle(.linear)
+                            .frame(width: isCompactQuad ? 36 : 56)
+                            .tint(theme.accentColor)
+                        Text("\(Int((job.progress.fractionCompleted * 100).rounded()))%")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(theme.accentForegroundColor)
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(theme.accentColor.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .help("\(job.title) — Click to view Transfers")
+            } else if store.operations.hasRecentIssues && isFocused {
+                Button {
+                    store.operations.isTransferPopoverOpen = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 9))
+                        Text(isCompactQuad ? "Issues" : "Transfer Issues")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(theme.orangeColor.opacity(0.16)))
+                }
+                .buttonStyle(.plain)
+                .help("Click to review transfer errors or retry failed items")
+            }
+
+            if FilesClipboard.shared.isCut && !FilesClipboard.shared.items.isEmpty && !isCompactQuad {
                 HStack(spacing: 4) {
                     Image(systemName: "scissors")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text("\(FilesClipboard.shared.items.count) cut • ⌘V to move")
+                    Text("\(FilesClipboard.shared.items.count) cut")
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     Button {
                         FilesClipboard.shared.clear()
@@ -173,10 +234,15 @@ public struct PaneContainerView: View {
                 Text("Release to swap")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(theme.accentForegroundColor)
+            } else if !isCompactQuad, let space = tab.volumeSpaceInfo {
+                Text("\(FilesFormatters.formatSize(space.availableBytes)) free")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(theme.fgMutedColor)
+                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: DotfilesDesignTokens.paneStatusBarHeight)
+        .padding(.horizontal, isCompactQuad ? 7 : 10)
+        .frame(height: isCompactQuad ? 21 : DotfilesDesignTokens.paneStatusBarHeight)
         .background(reduceTransparency ? theme.bgDimColor : theme.bgDimColor.opacity(0.82))
         .overlay(alignment: .top) {
             DotfilesDivider(theme: theme, subtle: true)

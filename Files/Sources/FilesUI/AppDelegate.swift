@@ -1,4 +1,5 @@
 import AppKit
+import EditorUI
 import FilesCore
 import Foundation
 
@@ -41,6 +42,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 for wc in self?.windowControllers ?? [] {
                     wc.store.sidebar.refreshDiscovery()
                     wc.store.networkMonitor.refreshMountedShares()
+                    for pane in wc.store.panes {
+                        for tab in pane.tabs {
+                            if case .missingVolume = tab.missingLocationInfo?.reason {
+                                tab.reload()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -143,7 +151,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             for model in dirtyModels {
-                if !model.save() {
+                let resolved = model.resolveSaveForCloseOrQuit { conflict in
+                    EmbeddedEditorModel.promptConflictAlert(for: conflict)
+                }
+                if !resolved {
                     return .terminateCancel
                 }
             }
@@ -199,11 +210,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
 
     private func handleLocalKeyDown(_ event: NSEvent) -> NSEvent? {
         let responder = NSApp.keyWindow?.firstResponder
+
+        // Escape dismisses command palette even while its search field is first responder
+        if event.keyCode == 53, let store = activeStore, store.commandPalette.isPresented {
+            store.commandPalette.close()
+            return nil
+        }
+
         if responder is NSTextView || responder is NSTextField {
             return event
         }
-        // Ignore events when a sheet is presented (e.g. New Folder / Mount Share modal)
+        // Ignore events when a sheet is presented (e.g. New Folder / Mount Share / Batch Rename / Conflict modal)
         if let attachedSheet = NSApp.keyWindow?.attachedSheet, attachedSheet.isVisible {
+            return event
+        }
+
+        guard let store = activeStore else { return event }
+        if store.isModalOrOverlayActive || store.isEmbeddedEditorFocused {
             return event
         }
 
@@ -215,30 +238,43 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             return event
         }
 
-        // Return / Keypad Enter: Finder-style rename selected item
+        // Escape cancels pending cut first, otherwise restores zoom if zoomed
+        if event.keyCode == 53 {
+            if FilesClipboard.shared.isCut {
+                FilesClipboard.shared.clear()
+                store.clipboardItems.removeAll()
+                store.clipboardIsCut = false
+                return nil
+            }
+            if store.isZoomed {
+                store.restoreZoomIfNeeded()
+                return nil
+            }
+        }
+
+        // All remaining file-tree keyboard commands require an actionable, visible pane
+        guard store.canExecuteFileCommands() else {
+            return event
+        }
+
+        // Return / Keypad Enter: Finder-style rename selected item (or Batch Rename when multi-selected)
         if (event.keyCode == 36 || event.keyCode == 76), mods.isEmpty {
-            if let store = activeStore,
-               !store.activePane.activeTab.selectedIDs.isEmpty {
-                let tab = store.activePane.activeTab
-                let targetID = (tab.lastSelectedID.flatMap { tab.selectedIDs.contains($0) ? $0 : nil })
-                    ?? tab.visibleRows.first(where: { tab.selectedIDs.contains($0.id) })?.id
-                if let targetID, let row = tab.visibleRows.first(where: { $0.id == targetID }) {
-                    store.activePane.beginRename(entry: row.entry)
-                    return nil
-                }
+            if !store.activePane.activeTab.selectedIDs.isEmpty {
+                store.beginRenameSelected()
+                return nil
             }
         }
 
         // Space triggers Quick Look
         if event.keyCode == 49, mods.isEmpty {
-            if let store = activeStore, !store.activePane.activeTab.selectedIDs.isEmpty {
+            if !store.activePane.activeTab.selectedIDs.isEmpty {
                 store.openQuickLook()
                 return nil
             }
         }
 
         // Cmd+X / Cmd+C / Cmd+V directly on selected files and folders
-        if mods == [.command], let store = activeStore {
+        if mods == [.command] {
             switch event.keyCode {
             case 7: // X -> Cut
                 if !store.activePane.activeTab.selectedIDs.isEmpty {
@@ -251,27 +287,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                     return nil
                 }
             case 9: // V -> Paste
-                store.pasteIntoActivePane()
+                _ = store.pasteIntoActivePane()
                 return nil
             default:
                 break
             }
         }
 
-        // Escape cancels pending cut first, otherwise restores zoom if zoomed
-        if event.keyCode == 53 {
-            if FilesClipboard.shared.isCut {
-                FilesClipboard.shared.clear()
-                return nil
-            }
-            if let store = activeStore, store.isZoomed {
-                store.restoreZoomIfNeeded()
-                return nil
-            }
-        }
-
         // Arrow navigation inside tree browser
-        if mods.isEmpty, let store = activeStore {
+        if mods.isEmpty {
             let tab = store.activePane.activeTab
             let rows = tab.visibleRows
             let extending = event.modifierFlags.contains(.shift)
@@ -302,7 +326,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         }
 
         // Cmd+Down -> open selected folder or file
-        if event.keyCode == 125, mods == [.command], let store = activeStore {
+        if event.keyCode == 125, mods == [.command] {
             let tab = store.activePane.activeTab
             if let cur = tab.lastSelectedID, let entry = tab.visibleRows.first(where: { $0.id == cur })?.entry {
                 if entry.isExpandable {
@@ -331,7 +355,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         fileMenu.addItem(.separator())
         fileMenu.addItem(makeItem("Close Tab or Pane", #selector(menuCloseTabOrPane), key: "w"))
         fileMenu.addItem(makeItem("Quick Look", #selector(menuQuickLook), key: "y"))
+        fileMenu.addItem(makeItem("Open in Editor", #selector(menuOpenInEditor), key: ""))
         fileMenu.addItem(makeItem("Open in Rex Terminal", #selector(menuOpenInRex), key: "g", mods: [.command, .option]))
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(makeItem("Batch Rename…", #selector(menuBatchRename), key: ""))
+        fileMenu.addItem(makeItem("Create Symbolic Link", #selector(menuCreateSymlink), key: ""))
+        fileMenu.addItem(makeItem("Compress Selected (.zip)", #selector(menuCompress), key: ""))
+        fileMenu.addItem(makeItem("Calculate Checksums…", #selector(menuChecksums), key: ""))
+        fileMenu.addItem(makeItem("Compare Selected…", #selector(menuCompare), key: ""))
+        fileMenu.addItem(makeItem("Edit Permissions…", #selector(menuBulkPermissions), key: ""))
         fileMenu.addItem(.separator())
         fileMenu.addItem(makeItem("Move to Trash", #selector(menuTrash), key: "\u{08}"))
         fileMenu.addItem(makeItem("Duplicate", #selector(menuDuplicate), key: "d", mods: [.command, .option]))
@@ -341,8 +373,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(makeItem("Toggle Sidebar", #selector(menuToggleSidebar), key: "s", mods: [.command, .option]))
+        viewMenu.addItem(makeItem("Toggle Preview Inspector", #selector(menuToggleInspector), key: "i", mods: [.command, .option]))
         viewMenu.addItem(makeItem("Toggle Hidden Files", #selector(menuToggleHidden), key: ".", mods: [.command, .shift]))
+        viewMenu.addItem(makeItem("Show Transfers", #selector(menuShowTransfers), key: ""))
         viewMenu.addItem(makeItem("Refresh", #selector(menuRefresh), key: "r"))
+        viewMenu.addItem(.separator())
+
+        let densityItem = NSMenuItem(title: "Row Density", action: nil, keyEquivalent: "")
+        let densityMenu = NSMenu(title: "Row Density")
+        densityMenu.addItem(makeItem("Compact", #selector(menuDensityCompact), key: ""))
+        densityMenu.addItem(makeItem("Standard", #selector(menuDensityStandard), key: ""))
+        densityMenu.addItem(makeItem("Comfortable", #selector(menuDensityComfortable), key: ""))
+        densityItem.submenu = densityMenu
+        viewMenu.addItem(densityItem)
+
         viewMenu.addItem(.separator())
         viewMenu.addItem(makeItem("Bigger Text", #selector(menuFontBigger), key: "+"))
         viewMenu.addItem(makeItem("Smaller Text", #selector(menuFontSmaller), key: "-"))
@@ -352,6 +396,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         // Go menu
         let goItem = NSMenuItem()
         let goMenu = NSMenu(title: "Go")
+        goMenu.addItem(makeItem("Command Palette…", #selector(menuCommandPalette), key: "p"))
+        goMenu.addItem(.separator())
         goMenu.addItem(makeItem("Back", #selector(menuBack), key: "["))
         goMenu.addItem(makeItem("Forward", #selector(menuForward), key: "]"))
         goMenu.addItem(makeItem("Enclosing Folder", #selector(menuParent), key: "\u{F700}", mods: [.command]))
@@ -372,6 +418,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         panesMenu.addItem(makeItem("Quad Pane", #selector(menuQuadPane), key: "4", mods: [.command, .option]))
         panesMenu.addItem(.separator())
         panesMenu.addItem(makeItem("Zoom / Restore Pane", #selector(menuToggleZoom), key: "\r", mods: [.command, .shift]))
+        panesMenu.addItem(makeItem("Save Workspace…", #selector(menuSaveWorkspace), key: ""))
         panesMenu.addItem(.separator())
         panesMenu.addItem(makeItem("Focus Left Pane", #selector(menuFocusLeft), key: "\u{F702}", mods: [.command, .option]))
         panesMenu.addItem(makeItem("Focus Right Pane", #selector(menuFocusRight), key: "\u{F703}", mods: [.command, .option]))
@@ -390,11 +437,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             trailingMenus: [viewItem, goItem, panesItem]
         )
 
-        // Wire Edit Cut/Copy/Paste/Select All through Files handlers (forwarding to active NSTextView when editing)
-        // and place Copy Path (⌥⌘C) right next to Copy.
+        // Wire Edit Undo/Redo/Cut/Copy/Paste/Select All through Files handlers (forwarding to active NSTextView when editing)
+        // and place Copy Path (⌥⌘C) & Copy Relative Path (⌃⌥⌘C) right next to Copy.
         if let editMenu = mainMenu.items.first(where: { $0.submenu?.title == "Edit" })?.submenu {
             for item in editMenu.items {
                 switch item.action {
+                case Selector(("undo:")):
+                    item.action = #selector(menuUndo)
+                    item.target = self
+                case Selector(("redo:")):
+                    item.action = #selector(menuRedo)
+                    item.target = self
                 case #selector(NSText.cut(_:)):
                     item.action = #selector(menuCut)
                     item.target = self
@@ -415,6 +468,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
                 editMenu.insertItem(
                     makeItem("Copy Path", #selector(menuCopyPath), key: "c", mods: [.command, .option]),
                     at: copyIdx + 1
+                )
+                editMenu.insertItem(
+                    makeItem("Copy Relative Path", #selector(menuCopyRelativePath), key: "c", mods: [.command, .option, .control]),
+                    at: copyIdx + 2
                 )
             }
         }
@@ -447,24 +504,73 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         return item
     }
 
-    // MARK: - Menu Actions
+    // MARK: - Menu Validation & Actions
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let responderIsText = NSApp.keyWindow?.firstResponder is NSTextView
+        guard let store = activeStore else {
+            return menuItem.action == #selector(menuNewWindow)
+        }
+
         switch menuItem.action {
         case #selector(menuSave), #selector(menuSaveAndClose):
-            guard let session = activeStore?.embeddedEditorSession else {
-                return false
-            }
+            guard let session = store.embeddedEditorSession else { return false }
             return !session.model.isReadOnly && !session.model.isLoading
         case #selector(menuFontBigger), #selector(menuFontSmaller), #selector(menuFontReset):
-            return activeStore?.isEmbeddedEditorFocused == true && activeStore?.embeddedEditorSession != nil
+            return store.isEmbeddedEditorFocused && store.embeddedEditorSession != nil
         case #selector(menuFindNext), #selector(menuFindPrev):
-            guard let store = activeStore,
-                  store.isEmbeddedEditorFocused,
-                  let session = store.embeddedEditorSession else {
-                return false
-            }
+            guard store.isEmbeddedEditorFocused, let session = store.embeddedEditorSession else { return false }
             return session.model.searchMatchCount > 0
+        case #selector(menuUndo):
+            if responderIsText { return true }
+            if let title = store.operations.undoActionTitle {
+                menuItem.title = "Undo \(title)"
+            } else {
+                menuItem.title = "Undo"
+            }
+            return store.operations.canUndo
+                && !store.isEmbeddedEditorFocused
+                && !store.isModalOrOverlayActive
+                && !store.activePane.isTextEditingInPane
+        case #selector(menuRedo):
+            if responderIsText { return true }
+            if let title = store.operations.redoActionTitle {
+                menuItem.title = "Redo \(title)"
+            } else {
+                menuItem.title = "Redo"
+            }
+            return store.operations.canRedo
+                && !store.isEmbeddedEditorFocused
+                && !store.isModalOrOverlayActive
+                && !store.activePane.isTextEditingInPane
+        case #selector(menuTrash), #selector(menuDuplicate), #selector(menuBatchRename),
+             #selector(menuCreateSymlink), #selector(menuCompress), #selector(menuBulkPermissions):
+            return store.canExecuteFileCommands() && !store.activePane.activeTab.selectedIDs.isEmpty
+        case #selector(menuChecksums):
+            return store.canExecuteFileCommands()
+                && store.activePane.activeTab.selectedEntries.contains(where: { !$0.isExpandable })
+        case #selector(menuCompare):
+            return store.canExecuteFileCommands() && store.comparableSelectedPair() != nil
+        case #selector(menuNewFolder):
+            return store.canExecuteFileCommands() && !store.activePane.activeTab.location.isNetwork
+        case #selector(menuSelectAll):
+            if responderIsText { return true }
+            return store.canExecuteFileCommands()
+        case #selector(menuCopy), #selector(menuCut):
+            if responderIsText { return true }
+            return store.canExecuteFileCommands() && !store.activePane.activeTab.selectedIDs.isEmpty
+        case #selector(menuPaste):
+            if responderIsText { return true }
+            return store.canExecuteFileCommands() && !store.activePane.activeTab.location.isNetwork
+        case #selector(menuDensityCompact):
+            menuItem.state = store.rowDensity == .compact ? .on : .off
+            return true
+        case #selector(menuDensityStandard):
+            menuItem.state = store.rowDensity == .standard ? .on : .off
+            return true
+        case #selector(menuDensityComfortable):
+            menuItem.state = store.rowDensity == .comfortable ? .on : .off
+            return true
         default:
             return true
         }
@@ -483,12 +589,51 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         activeStore?.closeActiveTabOrPane()
     }
     @objc private func menuQuickLook() { activeStore?.openQuickLook() }
+    @objc private func menuOpenInEditor() {
+        guard let store = activeStore else { return }
+        let urls = store.activePane.activeTab.selectedURLs
+        if !urls.isEmpty {
+            store.openInStandaloneEditor(urls: urls)
+        } else if let dir = store.activePane.activeTab.location.url {
+            store.openInStandaloneEditor(urls: [dir])
+        }
+    }
     @objc private func menuOpenInRex() {
         guard let url = activeStore?.activePane.activeTab.selectedURLs.first ?? activeStore?.activePane.activeTab.location.url else { return }
         activeStore?.openInRexTerminal(url: url)
     }
-    @objc private func menuTrash() { activeStore?.trashSelected() }
-    @objc private func menuDuplicate() { activeStore?.duplicateSelected() }
+    @objc private func menuBatchRename() { activeStore?.openBatchRenameForSelected() }
+    @objc private func menuCreateSymlink() { activeStore?.createSymlinkForSelected() }
+    @objc private func menuCompress() { activeStore?.compressSelected() }
+    @objc private func menuChecksums() { activeStore?.openChecksumForSelected() }
+    @objc private func menuCompare() { activeStore?.openCompareForSelected() }
+    @objc private func menuBulkPermissions() { activeStore?.openBulkPermissionsForSelected() }
+    @objc private func menuTrash() { _ = activeStore?.trashSelected() }
+    @objc private func menuDuplicate() { _ = activeStore?.duplicateSelected() }
+
+    @objc private func menuUndo() {
+        if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
+            NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+            return
+        }
+        guard let store = activeStore,
+              !store.isEmbeddedEditorFocused,
+              !store.isModalOrOverlayActive,
+              !store.activePane.isTextEditingInPane else { return }
+        _ = store.undoLastFileOperation()
+    }
+
+    @objc private func menuRedo() {
+        if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
+            NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+            return
+        }
+        guard let store = activeStore,
+              !store.isEmbeddedEditorFocused,
+              !store.isModalOrOverlayActive,
+              !store.activePane.isTextEditingInPane else { return }
+        _ = store.redoLastFileOperation()
+    }
 
     @objc private func menuCopy() {
         if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
@@ -499,6 +644,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     }
 
     @objc private func menuCopyPath() { activeStore?.activePane.copyActivePathToClipboard() }
+    @objc private func menuCopyRelativePath() { activeStore?.copySelectedRelativePaths() }
 
     @objc private func menuCut() {
         if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
@@ -513,7 +659,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
             return
         }
-        activeStore?.pasteIntoActivePane()
+        _ = activeStore?.pasteIntoActivePane()
     }
 
     @objc private func menuSelectAll() {
@@ -521,15 +667,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
             return
         }
-        activeStore?.activePane.activeTab.selectAll()
+        guard let store = activeStore, store.canExecuteFileCommands() else { return }
+        store.activePane.activeTab.selectAll()
     }
 
+    @objc private func menuCommandPalette() { activeStore?.openCommandPalette() }
     @objc private func menuFocusSearch() { activeStore?.focusSearch() }
     @objc private func menuFindNext() { activeStore?.embeddedFindNext() }
     @objc private func menuFindPrev() { activeStore?.embeddedFindPrevious() }
     @objc private func menuToggleSidebar() { activeStore?.toggleSidebar() }
+    @objc private func menuToggleInspector() { activeStore?.toggleInspector() }
+    @objc private func menuShowTransfers() { activeStore?.operations.isTransferPopoverOpen = true }
     @objc private func menuToggleHidden() { activeStore?.toggleHiddenFiles() }
     @objc private func menuRefresh() { activeStore?.reloadActiveTab() }
+    @objc private func menuDensityCompact() { activeStore?.setRowDensity(.compact) }
+    @objc private func menuDensityStandard() { activeStore?.setRowDensity(.standard) }
+    @objc private func menuDensityComfortable() { activeStore?.setRowDensity(.comfortable) }
     @objc private func menuFontBigger() { activeStore?.adjustEmbeddedFontSize(delta: 1) }
     @objc private func menuFontSmaller() { activeStore?.adjustEmbeddedFontSize(delta: -1) }
     @objc private func menuFontReset() { activeStore?.resetEmbeddedFontSize() }
@@ -537,9 +690,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @objc private func menuForward() { activeStore?.activePane.activeTab.goForward() }
     @objc private func menuParent() { activeStore?.activePane.activeTab.revealParent() }
     @objc private func menuEditPath() { activeStore?.activePane.beginPathEditing() }
-    @objc private func menuConnectServer() {
-        activeStore?.presentMountShareSheet()
-    }
+    @objc private func menuConnectServer() { activeStore?.presentMountShareSheet() }
     @objc private func menuGoHome() {
         activeStore?.openLocationInActivePane(.directory(FileManager.default.homeDirectoryForCurrentUser))
     }
@@ -554,6 +705,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
     @objc private func menuSplitVertical() { activeStore?.splitActivePane(axis: .vertical) }
     @objc private func menuQuadPane() { activeStore?.activateQuadPane() }
     @objc private func menuToggleZoom() { activeStore?.toggleZoomActivePane() }
+    @objc private func menuSaveWorkspace() {
+        activeStore?.sessionCoordinator.saveWorkspaceNameDraft = ""
+        activeStore?.sessionCoordinator.saveWorkspaceSheetOpen = true
+    }
     @objc private func menuFocusLeft() { activeStore?.focusAdjacentPane(direction: .left) }
     @objc private func menuFocusRight() { activeStore?.focusAdjacentPane(direction: .right) }
     @objc private func menuFocusUp() { activeStore?.focusAdjacentPane(direction: .up) }

@@ -3,76 +3,86 @@ import FilesCore
 import SwiftUI
 
 /// Compact per-pane path bar:
-/// - Leading Back / Forward buttons (to the left of the copy path button)
-/// - Copy Path button
-/// - Clickable breadcrumbs
-/// - Click anywhere on empty space in the path bar to type/edit the path directly (no edit button)
+/// - Leading Back / Forward buttons + Copy Path button
+/// - Smart collapsing breadcrumbs that ALWAYS keep the active location & its parent visible
+///   with a clickable `…` ellipsis menu for collapsed intermediate ancestors
+/// - Click empty space to type/edit the path directly
 public struct PathBarView: View {
     @Bindable var store: WorkspaceStore
     @Bindable var pane: PaneModel
     let theme: DotfilesThemePalette
+    var isFocused: Bool = true
+    var isCompactQuad: Bool = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    public init(store: WorkspaceStore, pane: PaneModel, theme: DotfilesThemePalette) {
+    public init(
+        store: WorkspaceStore,
+        pane: PaneModel,
+        theme: DotfilesThemePalette,
+        isFocused: Bool = true,
+        isCompactQuad: Bool = false
+    ) {
         self.store = store
         self.pane = pane
         self.theme = theme
+        self.isFocused = isFocused
+        self.isCompactQuad = isCompactQuad
     }
 
     public var body: some View {
         let activeTab = pane.activeTab
         let location = activeTab.location
+        let barHeight: CGFloat = isCompactQuad ? 25 : DotfilesDesignTokens.tableHeaderHeight
 
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                // Back button (to the left of Copy Path)
+            HStack(spacing: isCompactQuad ? 1 : 2) {
                 DotfilesIconButton(
                     systemName: "chevron.left",
                     tooltip: "Back (⌘[)",
                     accessibilityLabel: "Back",
                     size: .inline,
-                    iconSize: 10.5,
+                    iconSize: isCompactQuad ? 9.5 : 10.5,
                     surface: .bg1,
                     theme: theme
                 ) {
-                    store.activePaneID = pane.id
+                    store.focusFilesPane(id: pane.id)
                     activeTab.goBack()
                 }
                 .disabled(!activeTab.canGoBack)
 
-                // Forward button (to the left of Copy Path)
                 DotfilesIconButton(
                     systemName: "chevron.right",
                     tooltip: "Forward (⌘])",
                     accessibilityLabel: "Forward",
                     size: .inline,
-                    iconSize: 10.5,
+                    iconSize: isCompactQuad ? 9.5 : 10.5,
                     surface: .bg1,
                     theme: theme
                 ) {
-                    store.activePaneID = pane.id
+                    store.focusFilesPane(id: pane.id)
                     activeTab.goForward()
                 }
                 .disabled(!activeTab.canGoForward)
 
-                DotfilesDivider(theme: theme, axis: .vertical)
-                    .frame(height: 13)
-                    .padding(.horizontal, 2)
+                if !isCompactQuad {
+                    DotfilesDivider(theme: theme, axis: .vertical)
+                        .frame(height: 13)
+                        .padding(.horizontal, 2)
+                }
 
-                // Copy-path button right in front of the path
                 Button {
-                    store.activePaneID = pane.id
+                    store.focusFilesPane(id: pane.id)
                     pane.copyActivePathToClipboard()
                 } label: {
                     Image(systemName: pane.copiedPathFeedback ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: isCompactQuad ? 9.5 : 10.5, weight: .semibold))
                         .foregroundStyle(
                             pane.copiedPathFeedback
                                 ? theme.statusForegroundColor(for: .green)
                                 : (pane.isCopyButtonHovered && !location.isNetwork ? theme.fgOnBg1Color : theme.fgMutedColor)
                         )
                         .frame(
-                            minWidth: DotfilesDesignTokens.inlineIconHitSize.width,
+                            minWidth: isCompactQuad ? 20 : DotfilesDesignTokens.inlineIconHitSize.width,
                             minHeight: DotfilesDesignTokens.inlineIconHitSize.height
                         )
                         .contentShape(Rectangle())
@@ -114,56 +124,62 @@ public struct PathBarView: View {
                             )
                     )
                 } else {
-                    ZStack(alignment: .leading) {
-                        // Full-width clickable empty space background -> enters inline edit mode
-                        if !location.isNetwork {
-                            Color.clear
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                                .background(CursorArea(.iBeam))
-                                .help("Click empty space to type a path (⌘L)")
-                                .onHover { hovering in
-                                    pane.isPathEmptySpaceHovered = hovering
-                                }
-                                .onTapGesture {
-                                    store.activePaneID = pane.id
-                                    pane.beginPathEditing()
-                                }
-                        }
-
-                        switch location {
-                        case .network:
-                            HStack(spacing: 4) {
-                                Image(systemName: "network")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(theme.statusForegroundColor(for: .purple))
-                                Text("Network")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(theme.fgOnBg1Color)
-                            }
-                            .padding(.horizontal, 5)
-
-                        case let .directory(url):
-                            let segments = BreadcrumbBuilder.segments(
-                                for: url,
-                                bootVolumeName: store.bootVolumeName
-                            )
-                            ViewThatFits(in: .horizontal) {
-                                breadcrumbsHStack(segments: segments)
-
-                                HStack(spacing: 0) {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        breadcrumbsHStack(segments: segments)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            if !location.isNetwork {
+                                Color.clear
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .contentShape(Rectangle())
+                                    .background(CursorArea(.iBeam))
+                                    .help("Click empty space to type a path (⌘L)")
+                                    .onHover { hovering in
+                                        pane.isPathEmptySpaceHovered = hovering
                                     }
-                                    Color.clear
-                                        .frame(width: 28, height: 22)
-                                        .contentShape(Rectangle())
-                                        .background(CursorArea(.iBeam))
-                                        .onTapGesture {
-                                            store.activePaneID = pane.id
-                                            pane.beginPathEditing()
-                                        }
+                                    .onTapGesture {
+                                        store.focusFilesPane(id: pane.id)
+                                        pane.beginPathEditing()
+                                    }
+                            }
+
+                            switch location {
+                            case .network:
+                                HStack(spacing: 4) {
+                                    Image(systemName: "network")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(theme.statusForegroundColor(for: .purple))
+                                    Text("Network")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(theme.fgOnBg1Color)
                                 }
+                                .padding(.horizontal, 5)
+
+                            case let .directory(url):
+                                let segments = BreadcrumbBuilder.segments(
+                                    for: url,
+                                    bootVolumeName: store.bootVolumeName
+                                )
+                                let displayItems = BreadcrumbBuilder.compactDisplayItems(
+                                    from: segments,
+                                    availableWidth: max(80, Double(geo.size.width) - 24),
+                                    keepLeadingRoot: !isCompactQuad
+                                )
+                                HStack(spacing: 1) {
+                                    ForEach(Array(displayItems.enumerated()), id: \.element.id) { index, item in
+                                        if index > 0 {
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 8, weight: .semibold))
+                                                .foregroundStyle(theme.fgSubtleColor)
+                                                .padding(.horizontal, 1)
+                                        }
+                                        switch item {
+                                        case let .collapsedMenu(_, hiddenSegments):
+                                            collapsedBreadcrumbMenu(hiddenSegments: hiddenSegments)
+                                        case let .segment(seg, isActive, _):
+                                            breadcrumbButton(segment: seg, isActive: isActive)
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 1)
                             }
                         }
                     }
@@ -175,11 +191,17 @@ public struct PathBarView: View {
                     )
                 }
             }
-            .padding(.horizontal, 6)
-            .frame(height: DotfilesDesignTokens.tableHeaderHeight)
-            .background(reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.55))
+            .padding(.horizontal, isCompactQuad ? 4 : 6)
+            .frame(height: barHeight)
+            .background(
+                isFocused
+                    ? (reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.72))
+                    : (reduceTransparency ? theme.bgDimColor : theme.bg1Color.opacity(0.38))
+            )
             .overlay(alignment: .bottom) {
-                DotfilesDivider(theme: theme, subtle: true)
+                Rectangle()
+                    .fill(isFocused ? theme.accentColor.opacity(0.32) : theme.subtleDividerColor)
+                    .frame(height: 1)
             }
 
             if let pathErrorMessage = pane.pathErrorMessage {
@@ -212,40 +234,61 @@ public struct PathBarView: View {
         }
     }
 
-    private func breadcrumbsHStack(segments: [BreadcrumbSegment]) -> some View {
-        HStack(spacing: 1) {
-            ForEach(Array(segments.enumerated()), id: \.element.id) { index, seg in
-                if index > 0 {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(theme.fgSubtleColor)
-                        .padding(.horizontal, 1)
+    private func collapsedBreadcrumbMenu(hiddenSegments: [BreadcrumbSegment]) -> some View {
+        Menu {
+            ForEach(hiddenSegments) { seg in
+                Button(seg.isHome ? "~ (Home)" : seg.title) {
+                    store.focusFilesPane(id: pane.id)
+                    pane.activeTab.navigate(to: .directory(seg.url))
                 }
-                breadcrumbButton(segment: seg, isLast: index == segments.count - 1)
             }
+        } label: {
+            Text("…")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(theme.fgMutedColor)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(theme.bg2Color.opacity(0.55)))
         }
-        .padding(.vertical, 2)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Show \(hiddenSegments.count) parent folders")
+        .help("Show \(hiddenSegments.count) collapsed ancestor folder\(hiddenSegments.count == 1 ? "" : "s")")
     }
 
-    private func breadcrumbButton(segment: BreadcrumbSegment, isLast: Bool) -> some View {
+    private func breadcrumbButton(segment: BreadcrumbSegment, isActive: Bool) -> some View {
         let title = segment.isHome ? "~" : segment.title
+        let isDropTarget = pane.dropTargetBreadcrumbID == segment.id
         return Button {
-            store.activePaneID = pane.id
+            store.focusFilesPane(id: pane.id)
             pane.activeTab.navigate(to: .directory(segment.url))
         } label: {
             HStack(spacing: 3) {
                 if segment.isSystemRoot {
                     Image(systemName: "internaldrive.fill")
                         .font(.system(size: 9.5))
-                        .foregroundStyle(isLast ? theme.accentForegroundColor : theme.fgMutedColor)
+                        .foregroundStyle(isActive && isFocused ? theme.accentForegroundColor : theme.fgMutedColor)
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: isLast ? .semibold : .regular))
-                    .foregroundStyle(isLast ? theme.fgOnBg1Color : theme.fgMutedColor)
+                    .font(.system(size: isCompactQuad ? 11 : 11.5, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(
+                        isActive
+                            ? (isFocused ? theme.fgOnBg1Color : theme.fgOnBgDimColor)
+                            : theme.fgMutedColor
+                    )
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .padding(.horizontal, 4.5)
+            .padding(.horizontal, isActive ? 6 : 4)
             .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isDropTarget ? theme.accentColor.opacity(0.26) : (isActive && isFocused ? theme.accentColor.opacity(0.14) : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(isDropTarget ? theme.accentColor : Color.clear, lineWidth: 1.5)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(
@@ -255,7 +298,28 @@ public struct PathBarView: View {
                 hoverTint: theme.cardRowHoverColor
             )
         )
-        .accessibilityLabel("Folder \(title)")
+        .layoutPriority(isActive ? 2 : 1)
+        .accessibilityLabel("Folder \(title)\(isActive ? ", active location" : "")")
         .help(segment.url.path)
+        .onDrop(
+            of: [.fileURL],
+            isTargeted: Binding(
+                get: { pane.dropTargetBreadcrumbID == segment.id },
+                set: { targeted in
+                    if targeted {
+                        pane.dropTargetBreadcrumbID = segment.id
+                    } else if pane.dropTargetBreadcrumbID == segment.id {
+                        pane.dropTargetBreadcrumbID = nil
+                    }
+                }
+            )
+        ) { providers in
+            pane.dropTargetBreadcrumbID = nil
+            let optionAtDrop = NSEvent.modifierFlags.contains(.option)
+            extractDroppedFileURLs(from: providers) { urls in
+                _ = store.handleFileDrop(urls, into: segment.url, forceCopy: optionAtDrop)
+            }
+            return true
+        }
     }
 }

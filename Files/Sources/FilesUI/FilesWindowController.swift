@@ -1,4 +1,5 @@
 import AppKit
+import EditorUI
 import FilesCore
 import QuickLookUI
 import SwiftUI
@@ -15,7 +16,10 @@ public final class FilesWindowController: NSWindowController, NSWindowDelegate, 
         themeMonitor: DotfilesThemeMonitor,
         onClose: ((FilesWindowController) -> Void)? = nil
     ) {
-        self.store = WorkspaceStore(initialLocation: initialLocation)
+        self.store = WorkspaceStore(
+            initialLocation: initialLocation,
+            restoreLastSession: initialLocation == nil
+        )
         self.themeMonitor = themeMonitor
         self.onCloseCallback = onClose
 
@@ -99,7 +103,9 @@ public final class FilesWindowController: NSWindowController, NSWindowDelegate, 
 
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            return model.save()
+            return model.resolveSaveForCloseOrQuit { conflict in
+                EmbeddedEditorModel.promptConflictAlert(for: conflict)
+            }
         case .alertSecondButtonReturn:
             return true
         default:

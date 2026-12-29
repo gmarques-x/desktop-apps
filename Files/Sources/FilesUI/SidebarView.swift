@@ -21,11 +21,10 @@ public struct SidebarView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                favoritesSection
-                cloudStorageSection
-                networkSharesSection
-                systemSection
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(sidebar.sectionOrder) { section in
+                    sectionView(for: section)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
@@ -33,7 +32,6 @@ public struct SidebarView: View {
         .frame(width: store.sidebarWidth)
         .background(theme.bgDimColor)
         .overlay(alignment: .trailing) {
-            // Resizable right edge
             Rectangle()
                 .fill(theme.dividerColor)
                 .frame(width: 1)
@@ -61,15 +59,77 @@ public struct SidebarView: View {
         }
     }
 
+    @ViewBuilder
+    private func sectionView(for section: SidebarSectionID) -> some View {
+        switch section {
+        case .favorites:
+            favoritesSection
+        case .cloudStorage:
+            cloudStorageSection
+        case .networkShares:
+            networkSharesSection
+        case .savedSearches:
+            savedSearchesSection
+        case .workspaces:
+            workspacesSection
+        case .system:
+            systemSection
+        }
+    }
+
+    private func collapsibleHeader<Trailing: View>(
+        section: SidebarSectionID,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) -> some View {
+        let isCollapsed = sidebar.isSectionCollapsed(section)
+        let idx = sidebar.sectionOrder.firstIndex(of: section) ?? 0
+
+        return HStack(spacing: 4) {
+            Button {
+                DotfilesMotion.withReducedMotion(reduceMotion, animation: DotfilesMotion.springQuick) {
+                    sidebar.toggleSectionCollapsed(section)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(theme.fgSubtleColor)
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                        .frame(width: 10)
+                    DotfilesSectionHeader(section.title, theme: theme)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4))
+            .accessibilityLabel("\(section.title) section, \(isCollapsed ? "collapsed" : "expanded")")
+
+            Spacer()
+
+            trailing()
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 2)
+        .contextMenu {
+            Button(isCollapsed ? "Expand Section" : "Collapse Section") {
+                sidebar.toggleSectionCollapsed(section)
+            }
+            Divider()
+            Button("Move Section Up") {
+                sidebar.moveSection(section, direction: -1)
+            }
+            .disabled(idx == 0)
+            Button("Move Section Down") {
+                sidebar.moveSection(section, direction: 1)
+            }
+            .disabled(idx >= sidebar.sectionOrder.count - 1)
+        }
+    }
+
     // MARK: - Favorites
 
     private var favoritesSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                DotfilesSectionHeader("Favorites", theme: theme)
-
-                Spacer()
-
+            collapsibleHeader(section: .favorites) {
                 DotfilesIconButton(
                     systemName: "plus",
                     tooltip: "Add Folder to Favorites",
@@ -82,52 +142,51 @@ public struct SidebarView: View {
                     sidebar.presentAddFavoritePanel()
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 3)
 
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(sidebar.favorites.enumerated()), id: \.element.id) { index, item in
-                    favoriteRow(item, index: index)
-                }
-            }
-            .coordinateSpace(name: "favoritesList")
-
-            // Drop zone at end of Favorites (drag a folder from a pane here to pin it)
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(sidebar.isDropTargetedOnFavoritesSection ? theme.accentColor.opacity(0.14) : Color.clear)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(
-                            sidebar.isDropTargetedOnFavoritesSection ? theme.accentColor.opacity(0.8) : Color.clear,
-                            style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
-                        )
-                )
-                .frame(height: sidebar.isDropTargetedOnFavoritesSection ? 26 : 10)
-                .overlay {
-                    if sidebar.isDropTargetedOnFavoritesSection {
-                        Text("Drop folder to add")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(theme.accentForegroundColor)
+            if !sidebar.isSectionCollapsed(.favorites) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(sidebar.favorites.enumerated()), id: \.element.id) { index, item in
+                        favoriteRow(item, index: index)
                     }
                 }
-                .animation(
-                    DotfilesMotion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion),
-                    value: sidebar.isDropTargetedOnFavoritesSection
-                )
-                .onDrop(
-                    of: [.fileURL],
-                    isTargeted: Binding(
-                        get: { sidebar.isDropTargetedOnFavoritesSection },
-                        set: { sidebar.isDropTargetedOnFavoritesSection = $0 }
+                .coordinateSpace(name: "favoritesList")
+
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(sidebar.isDropTargetedOnFavoritesSection ? theme.accentColor.opacity(0.14) : Color.clear)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                sidebar.isDropTargetedOnFavoritesSection ? theme.accentColor.opacity(0.8) : Color.clear,
+                                style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                            )
                     )
-                ) { providers in
-                    handleFavoritesDrop(providers: providers, beforeTargetID: nil)
-                }
+                    .frame(height: sidebar.isDropTargetedOnFavoritesSection ? 26 : 8)
+                    .overlay {
+                        if sidebar.isDropTargetedOnFavoritesSection {
+                            Text("Drop folder to add")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(theme.accentForegroundColor)
+                        }
+                    }
+                    .animation(
+                        DotfilesMotion.animation(.easeOut(duration: 0.14), reduceMotion: reduceMotion),
+                        value: sidebar.isDropTargetedOnFavoritesSection
+                    )
+                    .onDrop(
+                        of: [.fileURL],
+                        isTargeted: Binding(
+                            get: { sidebar.isDropTargetedOnFavoritesSection },
+                            set: { sidebar.isDropTargetedOnFavoritesSection = $0 }
+                        )
+                    ) { providers in
+                        handleFavoritesDrop(providers: providers, beforeTargetID: nil)
+                    }
+            }
         }
     }
 
     private func favoriteRow(_ item: FavoriteItem, index: Int) -> some View {
-        let rowStride: CGFloat = 28 // 26pt height + 2pt VStack spacing
+        let rowStride: CGFloat = 28
         let isSelected = activeLocation == .directory(FileEntry.standardize(item.url))
         let isHovered = sidebar.hoveredFavoriteID == item.id && sidebar.draggingFavoriteID == nil
         let isFileDropTarget = sidebar.dropTargetFileFavoriteID == item.id
@@ -247,7 +306,7 @@ public struct SidebarView: View {
                         sidebar.favoriteDragGrabOffsetInRow = 0
                         sidebar.favoriteDragPointerY = 0
                     }
-                    store.persistState()
+                    sidebar.persistFavoritesOrder()
                 }
         )
         .onDrop(
@@ -264,9 +323,9 @@ public struct SidebarView: View {
             )
         ) { providers in
             sidebar.dropTargetFileFavoriteID = nil
+            let optionAtDrop = NSEvent.modifierFlags.contains(.option)
             extractDroppedFileURLs(from: providers) { urls in
-                let forceCopy = NSEvent.modifierFlags.contains(.option)
-                store.handleFileDrop(urls, into: item.url, forceCopy: forceCopy)
+                _ = store.handleFileDrop(urls, into: item.url, forceCopy: optionAtDrop)
             }
             return true
         }
@@ -280,6 +339,21 @@ public struct SidebarView: View {
             Button("Open in Split Pane") {
                 store.splitActivePane(axis: .horizontal, location: .directory(item.url))
             }
+            Divider()
+            Button("Move Up") {
+                if index > 0 {
+                    sidebar.moveFavorite(from: index, to: index - 1)
+                    sidebar.persistFavoritesOrder()
+                }
+            }
+            .disabled(index == 0)
+            Button("Move Down") {
+                if index + 1 < sidebar.favorites.count {
+                    sidebar.moveFavorite(from: index, to: index + 1)
+                    sidebar.persistFavoritesOrder()
+                }
+            }
+            .disabled(index + 1 >= sidebar.favorites.count)
             Divider()
             Button("Open in Rex Terminal") {
                 store.openInRexTerminal(url: item.url)
@@ -300,19 +374,19 @@ public struct SidebarView: View {
 
     private var cloudStorageSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            DotfilesSectionHeader("Cloud Storage", theme: theme)
-                .padding(.horizontal, 6)
-                .padding(.bottom, 3)
+            collapsibleHeader(section: .cloudStorage)
 
-            if sidebar.cloudProviders.isEmpty {
-                Text("No cloud drives detected")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(theme.fgMutedColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-            } else {
-                ForEach(sidebar.cloudProviders) { provider in
-                    cloudRow(provider)
+            if !sidebar.isSectionCollapsed(.cloudStorage) {
+                if sidebar.cloudProviders.isEmpty {
+                    Text("No cloud drives detected")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.fgMutedColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                } else {
+                    ForEach(sidebar.cloudProviders) { provider in
+                        cloudRow(provider)
+                    }
                 }
             }
         }
@@ -321,6 +395,7 @@ public struct SidebarView: View {
     private func cloudRow(_ provider: CloudStorageProvider) -> some View {
         let isSelected = activeLocation == .directory(FileEntry.standardize(provider.url))
         let isHovered = sidebar.hoveredCloudID == provider.id
+        let isDropTarget = sidebar.dropTargetCloudID == provider.id
 
         return Button {
             store.openLocationInActivePane(.directory(provider.url))
@@ -343,7 +418,11 @@ public struct SidebarView: View {
             .frame(height: 26)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                    .fill(isSelected ? theme.sidebarSelectionBgColor : (isHovered ? theme.sidebarHoverColor : Color.clear))
+                    .fill(isDropTarget ? theme.accentColor.opacity(0.24) : (isSelected ? theme.sidebarSelectionBgColor : (isHovered ? theme.sidebarHoverColor : Color.clear)))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                    .strokeBorder(isDropTarget ? theme.accentColor : Color.clear, lineWidth: 1.5)
             )
             .contentShape(Rectangle())
         }
@@ -358,9 +437,23 @@ public struct SidebarView: View {
                 sidebar.hoveredCloudID = nil
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+        .onDrop(
+            of: [.fileURL],
+            isTargeted: Binding(
+                get: { sidebar.dropTargetCloudID == provider.id },
+                set: { targeted in
+                    if targeted {
+                        sidebar.dropTargetCloudID = provider.id
+                    } else if sidebar.dropTargetCloudID == provider.id {
+                        sidebar.dropTargetCloudID = nil
+                    }
+                }
+            )
+        ) { providers in
+            sidebar.dropTargetCloudID = nil
+            let optionAtDrop = NSEvent.modifierFlags.contains(.option)
             extractDroppedFileURLs(from: providers) { urls in
-                store.handleFileDrop(urls, into: provider.url, forceCopy: false)
+                _ = store.handleFileDrop(urls, into: provider.url, forceCopy: optionAtDrop)
             }
             return true
         }
@@ -383,7 +476,7 @@ public struct SidebarView: View {
         }
     }
 
-    // MARK: - Network Shares (between Favorites/Cloud Storage and System)
+    // MARK: - Network Shares
 
     private var networkSharesSection: some View {
         let mounted = store.networkMonitor.mountedShares
@@ -392,11 +485,7 @@ public struct SidebarView: View {
         }
 
         return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                DotfilesSectionHeader("Network Shares", theme: theme)
-
-                Spacer()
-
+            collapsibleHeader(section: .networkShares) {
                 DotfilesIconButton(
                     systemName: "plus",
                     tooltip: "Mount Network Share (⌘K)",
@@ -409,32 +498,32 @@ public struct SidebarView: View {
                     store.presentMountShareSheet()
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 3)
 
-            if mounted.isEmpty && savedUnmounted.isEmpty {
-                Button {
-                    store.presentMountShareSheet()
-                } label: {
-                    Text("Click + to mount a share")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.fgMutedColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                }
-                .buttonStyle(
-                    DotfilesPlainFocusButtonStyle(
-                        theme: theme,
-                        cornerRadius: DotfilesDesignTokens.controlRadius,
-                        hoverTint: theme.sidebarHoverColor
+            if !sidebar.isSectionCollapsed(.networkShares) {
+                if mounted.isEmpty && savedUnmounted.isEmpty {
+                    Button {
+                        store.presentMountShareSheet()
+                    } label: {
+                        Text("Click + to mount a share")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(
+                        DotfilesPlainFocusButtonStyle(
+                            theme: theme,
+                            cornerRadius: DotfilesDesignTokens.controlRadius,
+                            hoverTint: theme.sidebarHoverColor
+                        )
                     )
-                )
-            } else {
-                ForEach(mounted) { entry in
-                    mountedShareRow(entry)
-                }
-                ForEach(savedUnmounted) { share in
-                    savedShareRow(share)
+                } else {
+                    ForEach(mounted) { entry in
+                        mountedShareRow(entry)
+                    }
+                    ForEach(savedUnmounted) { share in
+                        savedShareRow(share)
+                    }
                 }
             }
         }
@@ -445,6 +534,7 @@ public struct SidebarView: View {
         if case let .mountedVolume(url) = entry.kind {
             let isSelected = activeLocation == .directory(FileEntry.standardize(url))
             let isHovered = sidebar.hoveredNetworkShareID == entry.id
+            let isDropTarget = sidebar.dropTargetNetworkShareID == entry.id
 
             HStack(spacing: 2) {
                 Button {
@@ -496,7 +586,11 @@ public struct SidebarView: View {
             .frame(height: 26)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                    .fill(isSelected ? theme.sidebarSelectionBgColor : (isHovered ? theme.sidebarHoverColor : Color.clear))
+                    .fill(isDropTarget ? theme.accentColor.opacity(0.24) : (isSelected ? theme.sidebarSelectionBgColor : (isHovered ? theme.sidebarHoverColor : Color.clear)))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                    .strokeBorder(isDropTarget ? theme.accentColor : Color.clear, lineWidth: 1.5)
             )
             .onHover { hovering in
                 if hovering {
@@ -504,6 +598,26 @@ public struct SidebarView: View {
                 } else if sidebar.hoveredNetworkShareID == entry.id {
                     sidebar.hoveredNetworkShareID = nil
                 }
+            }
+            .onDrop(
+                of: [.fileURL],
+                isTargeted: Binding(
+                    get: { sidebar.dropTargetNetworkShareID == entry.id },
+                    set: { targeted in
+                        if targeted {
+                            sidebar.dropTargetNetworkShareID = entry.id
+                        } else if sidebar.dropTargetNetworkShareID == entry.id {
+                            sidebar.dropTargetNetworkShareID = nil
+                        }
+                    }
+                )
+            ) { providers in
+                sidebar.dropTargetNetworkShareID = nil
+                let optionAtDrop = NSEvent.modifierFlags.contains(.option)
+                extractDroppedFileURLs(from: providers) { urls in
+                    _ = store.handleFileDrop(urls, into: url, forceCopy: optionAtDrop)
+                }
+                return true
             }
             .contextMenu {
                 Button("Open") {
@@ -607,21 +721,177 @@ public struct SidebarView: View {
         }
     }
 
-    // MARK: - System (no AirDrop)
+    // MARK: - Saved Searches
 
-    private var systemSection: some View {
+    private var savedSearchesSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            DotfilesSectionHeader("System", theme: theme)
-                .padding(.horizontal, 6)
-                .padding(.bottom, 3)
+            collapsibleHeader(section: .savedSearches)
 
-            ForEach(sidebar.systemLocations) { location in
-                systemRow(location)
+            if !sidebar.isSectionCollapsed(.savedSearches) {
+                if store.searchCoordinator.savedSearches.isEmpty {
+                    Text("No saved searches")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.fgMutedColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                } else {
+                    ForEach(store.searchCoordinator.savedSearches) { item in
+                        HStack(spacing: 2) {
+                            Button {
+                                store.runSavedSearch(id: item.id)
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "magnifyingglass.circle")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(theme.statusForegroundColor(for: .yellow))
+                                        .frame(width: 16)
+                                    Text(item.name)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(theme.fgOnBgDimColor)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 2)
+                                }
+                                .padding(.leading, 8)
+                                .frame(height: 26)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius, hoverTint: theme.sidebarHoverColor))
+                            .help(item.pinnedRootPath ?? item.criteria.filenameQuery)
+
+                            SidebarActionIconButton(
+                                systemImage: "xmark",
+                                accessibilityLabel: "Delete saved search \(item.name)",
+                                tooltip: "Delete Saved Search",
+                                isRowHighlighted: false,
+                                theme: theme
+                            ) {
+                                store.searchCoordinator.removeSavedSearch(id: item.id)
+                            }
+                            .padding(.trailing, 2)
+                        }
+                        .frame(height: 26)
+                        .contextMenu {
+                            Button("Run Search") {
+                                store.runSavedSearch(id: item.id)
+                            }
+                            Divider()
+                            Button("Delete Saved Search", role: .destructive) {
+                                store.searchCoordinator.removeSavedSearch(id: item.id)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    private func systemRow(_ location: SystemLocation) -> some View {
+    // MARK: - Named Workspaces
+
+    private var workspacesSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            collapsibleHeader(section: .workspaces) {
+                DotfilesIconButton(
+                    systemName: "plus",
+                    tooltip: "Save Current Workspace",
+                    accessibilityLabel: "Save Current Workspace",
+                    size: .inline,
+                    iconSize: 10.5,
+                    surface: .bgDim,
+                    theme: theme
+                ) {
+                    store.sessionCoordinator.saveWorkspaceNameDraft = ""
+                    store.sessionCoordinator.saveWorkspaceSheetOpen = true
+                }
+            }
+
+            if !sidebar.isSectionCollapsed(.workspaces) {
+                if store.sessionCoordinator.namedWorkspaces.isEmpty {
+                    Button {
+                        store.sessionCoordinator.saveWorkspaceNameDraft = ""
+                        store.sessionCoordinator.saveWorkspaceSheetOpen = true
+                    } label: {
+                        Text("Click + to save layout")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius, hoverTint: theme.sidebarHoverColor))
+                } else {
+                    ForEach(store.sessionCoordinator.namedWorkspaces) { ws in
+                        HStack(spacing: 2) {
+                            Button {
+                                store.loadNamedWorkspace(id: ws.id)
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "rectangle.3.group")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(theme.accentForegroundColor)
+                                        .frame(width: 16)
+                                    Text(ws.name)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(theme.fgOnBgDimColor)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 2)
+                                }
+                                .padding(.leading, 8)
+                                .frame(height: 26)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius, hoverTint: theme.sidebarHoverColor))
+                            .help("\(ws.session.panes.count) pane\(ws.session.panes.count == 1 ? "" : "s") — Click to load")
+
+                            SidebarActionIconButton(
+                                systemImage: "xmark",
+                                accessibilityLabel: "Delete workspace \(ws.name)",
+                                tooltip: "Delete Workspace",
+                                isRowHighlighted: false,
+                                theme: theme
+                            ) {
+                                store.sessionCoordinator.deleteNamedWorkspace(id: ws.id)
+                            }
+                            .padding(.trailing, 2)
+                        }
+                        .frame(height: 26)
+                        .contextMenu {
+                            Button("Load Workspace") {
+                                store.loadNamedWorkspace(id: ws.id)
+                            }
+                            Button("Rename Workspace…") {
+                                store.sessionCoordinator.renameWorkspaceDraft = ws.name
+                                store.sessionCoordinator.renamingWorkspaceID = ws.id
+                            }
+                            Button("Update with Current Layout") {
+                                store.saveCurrentNamedWorkspace(name: ws.name)
+                            }
+                            Divider()
+                            Button("Delete Workspace", role: .destructive) {
+                                store.sessionCoordinator.deleteNamedWorkspace(id: ws.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - System
+
+    private var systemSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            collapsibleHeader(section: .system)
+
+            if !sidebar.isSectionCollapsed(.system) {
+                ForEach(Array(sidebar.systemLocations.enumerated()), id: \.element.id) { idx, location in
+                    systemRow(location, index: idx)
+                }
+            }
+        }
+    }
+
+    private func systemRow(_ location: SystemLocation, index: Int) -> some View {
         let targetLocation: TabLocation = {
             if let url = location.url {
                 return .directory(FileEntry.standardize(url))
@@ -630,6 +900,7 @@ public struct SidebarView: View {
         }()
         let isSelected = activeLocation == targetLocation
         let isHovered = sidebar.hoveredSystemID == location.id
+        let isDropTarget = sidebar.dropTargetSystemID == location.id && location.kind != .network
 
         return HStack(spacing: 2) {
             Button {
@@ -692,7 +963,18 @@ public struct SidebarView: View {
         .frame(height: 26)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                .fill(isSelected ? theme.sidebarSelectionBgColor : (isHovered ? theme.sidebarHoverColor : Color.clear))
+                .fill(
+                    isDropTarget
+                        ? (location.kind == .trash ? theme.redColor.opacity(0.22) : theme.accentColor.opacity(0.24))
+                        : (isSelected ? theme.sidebarSelectionBgColor : (isHovered ? theme.sidebarHoverColor : Color.clear))
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                .strokeBorder(
+                    isDropTarget ? (location.kind == .trash ? theme.redColor : theme.accentColor) : Color.clear,
+                    lineWidth: 1.5
+                )
         )
         .onHover { hovering in
             if hovering {
@@ -701,18 +983,28 @@ public struct SidebarView: View {
                 sidebar.hoveredSystemID = nil
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+        .onDrop(
+            of: [.fileURL],
+            isTargeted: Binding(
+                get: { sidebar.dropTargetSystemID == location.id },
+                set: { targeted in
+                    if targeted && location.kind != .network {
+                        sidebar.dropTargetSystemID = location.id
+                    } else if !targeted && sidebar.dropTargetSystemID == location.id {
+                        sidebar.dropTargetSystemID = nil
+                    }
+                }
+            )
+        ) { providers in
+            sidebar.dropTargetSystemID = nil
             guard location.kind != .network else { return false }
+            let optionAtDrop = NSEvent.modifierFlags.contains(.option)
             extractDroppedFileURLs(from: providers) { urls in
                 if location.kind == .trash {
-                    Task.detached(priority: .userInitiated) {
-                        try? FileTreeService.trashItems(urls)
-                        await MainActor.run {
-                            store.reloadAllTabs()
-                        }
-                    }
+                    // Route through centralized FileOperationsCoordinator so errors always surface and undo works
+                    _ = store.trashItems(urls)
                 } else if let url = location.url {
-                    store.handleFileDrop(urls, into: url, forceCopy: false)
+                    _ = store.handleFileDrop(urls, into: url, forceCopy: optionAtDrop)
                 }
             }
             return true
@@ -724,6 +1016,15 @@ public struct SidebarView: View {
             Button("Open in New Tab") {
                 store.openLocationInActivePane(targetLocation, newTab: true)
             }
+            Divider()
+            Button("Move Up") {
+                sidebar.moveSystemLocation(id: location.id, direction: -1)
+            }
+            .disabled(index == 0)
+            Button("Move Down") {
+                sidebar.moveSystemLocation(id: location.id, direction: 1)
+            }
+            .disabled(index + 1 >= sidebar.systemLocations.count)
             if location.kind == .trash && sidebar.trashCount > 0 {
                 Divider()
                 Button("Empty Trash…", role: .destructive) {
@@ -812,12 +1113,12 @@ func extractDroppedFileURLs(from providers: [NSItemProvider], completion: @escap
     for provider in fileProviders {
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
             let resolved: URL?
-            if let data = item as? Data {
-                resolved = URL(dataRepresentation: data, relativeTo: nil)
+            if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                resolved = FileEntry.standardize(url)
             } else if let url = item as? URL {
-                resolved = url
+                resolved = FileEntry.standardize(url)
             } else if let str = item as? String {
-                resolved = URL(fileURLWithPath: str)
+                resolved = FileEntry.standardize(URL(fileURLWithPath: str))
             } else {
                 resolved = nil
             }

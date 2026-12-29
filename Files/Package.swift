@@ -18,7 +18,8 @@ let package = Package(
             name: "FilesCore",
             linkerSettings: [
                 .linkedFramework("UniformTypeIdentifiers"),
-                .linkedFramework("NetFS")
+                .linkedFramework("NetFS"),
+                .linkedFramework("Security")
             ]
         ),
         .target(
@@ -31,6 +32,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("QuickLookUI"),
+                .linkedFramework("PDFKit"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
         ),

@@ -1,6 +1,123 @@
 import AppKit
+import CryptoKit
 import EditorCore
 import SwiftUI
+
+/// Point-in-time on-disk identity and content snapshot used to detect external edits,
+/// atomic file replacements, and deletions before saving.
+public struct EmbeddedEditorFileSnapshot: Equatable, Sendable {
+    public let modifiedDate: Date?
+    public let fileSize: Int64
+    public let fileIdentifier: UInt64?
+    public let deviceIdentifier: UInt64?
+    public let contentHash: String
+
+    public init(
+        modifiedDate: Date?,
+        fileSize: Int64,
+        fileIdentifier: UInt64?,
+        deviceIdentifier: UInt64?,
+        contentHash: String
+    ) {
+        self.modifiedDate = modifiedDate
+        self.fileSize = fileSize
+        self.fileIdentifier = fileIdentifier
+        self.deviceIdentifier = deviceIdentifier
+        self.contentHash = contentHash
+    }
+
+    public static func sha256Hex(of data: Data) -> String {
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func capture(at url: URL, fileManager: FileManager = .default) -> EmbeddedEditorFileSnapshot? {
+        let stdURL = EditorFileNode.standardize(url)
+        guard fileManager.fileExists(atPath: stdURL.path),
+              let data = try? Data(contentsOf: stdURL) else {
+            return nil
+        }
+        return capture(at: stdURL, data: data, fileManager: fileManager)
+    }
+
+    public static func capture(
+        at url: URL,
+        data: Data,
+        fileManager: FileManager = .default
+    ) -> EmbeddedEditorFileSnapshot {
+        let stdURL = EditorFileNode.standardize(url)
+        let attrs = try? fileManager.attributesOfItem(atPath: stdURL.path)
+        let modDate = attrs?[.modificationDate] as? Date
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? Int64(data.count)
+        let fileNum = (attrs?[.systemFileNumber] as? NSNumber)?.uint64Value
+        let devNum = (attrs?[.systemNumber] as? NSNumber)?.uint64Value
+        return EmbeddedEditorFileSnapshot(
+            modifiedDate: modDate,
+            fileSize: size,
+            fileIdentifier: fileNum,
+            deviceIdentifier: devNum,
+            contentHash: sha256Hex(of: data)
+        )
+    }
+}
+
+public enum EmbeddedEditorConflictKind: Equatable, Sendable {
+    case modifiedExternally
+    case replacedExternally
+    case deletedExternally
+}
+
+public struct EmbeddedEditorExternalConflict: Equatable, Sendable {
+    public let kind: EmbeddedEditorConflictKind
+    public let fileURL: URL
+    public let diskModifiedDate: Date?
+    public let expectedModifiedDate: Date?
+
+    public init(
+        kind: EmbeddedEditorConflictKind,
+        fileURL: URL,
+        diskModifiedDate: Date? = nil,
+        expectedModifiedDate: Date? = nil
+    ) {
+        self.kind = kind
+        self.fileURL = EditorFileNode.standardize(fileURL)
+        self.diskModifiedDate = diskModifiedDate
+        self.expectedModifiedDate = expectedModifiedDate
+    }
+
+    public var canReload: Bool {
+        kind != .deletedExternally
+    }
+
+    public var title: String {
+        switch kind {
+        case .modifiedExternally:
+            return "File Modified on Disk"
+        case .replacedExternally:
+            return "File Replaced on Disk"
+        case .deletedExternally:
+            return "File Deleted on Disk"
+        }
+    }
+
+    public var message: String {
+        let name = fileURL.lastPathComponent
+        switch kind {
+        case .modifiedExternally:
+            return "“\(name)” was changed by another process since you opened it. Choose Reload, Overwrite, Save As, or Cancel."
+        case .replacedExternally:
+            return "“\(name)” was replaced on disk by another process. Choose Reload, Overwrite, Save As, or Cancel."
+        case .deletedExternally:
+            return "“\(name)” was deleted or moved on disk. Choose Overwrite to recreate it, Save As to write elsewhere, or Cancel."
+        }
+    }
+}
+
+public enum EmbeddedEditorSaveResult: Equatable, Sendable {
+    case saved(URL)
+    case conflict(EmbeddedEditorExternalConflict)
+    case failed(String)
+}
 
 /// Reusable embedded editor model used inside Files.app for side-by-side New File & Edit workflows.
 @MainActor
@@ -18,6 +135,9 @@ public final class EmbeddedEditorModel {
         }
     }
     public var savedText: String
+    public private(set) var diskSnapshot: EmbeddedEditorFileSnapshot?
+    public var externalConflict: EmbeddedEditorExternalConflict?
+    public var pendingCloseAfterConflictResolution: Bool = false
     public private(set) var lineCount: Int
     public var cursorLine: Int = 1
     public var cursorColumn: Int = 1
@@ -49,6 +169,29 @@ public final class EmbeddedEditorModel {
     @ObservationIgnored public var onRequestClose: (() -> Void)?
     @ObservationIgnored private var feedbackTask: Task<Void, Never>?
 
+    nonisolated private static func readFileWithSnapshot(
+        at url: URL
+    ) -> (text: String, loadError: String?, snapshot: EmbeddedEditorFileSnapshot?) {
+        do {
+            let data = try Data(contentsOf: url)
+            let snapshot = EmbeddedEditorFileSnapshot.capture(at: url, data: data)
+            guard let decoded = String(data: data, encoding: .utf8) else {
+                return (
+                    "",
+                    "“\(url.lastPathComponent)” is not valid UTF-8 and was opened in read-only mode.",
+                    snapshot
+                )
+            }
+            return (decoded, nil, snapshot)
+        } catch {
+            return (
+                "",
+                "Could not read “\(url.lastPathComponent)”: \(error.localizedDescription) (read-only).",
+                nil
+            )
+        }
+    }
+
     public init(
         targetDirectory: URL,
         existingFileURL: URL? = nil,
@@ -68,23 +211,26 @@ public final class EmbeddedEditorModel {
             if fileSize > EditorWorkspaceStore.largeFileThresholdBytes {
                 self.text = ""
                 self.savedText = ""
+                self.diskSnapshot = nil
                 self.lineCount = 1
                 self.isLoading = true
                 Task.detached(priority: .userInitiated) {
-                    let loaded = EditorTabModel.readFileSync(at: stdExisting)
+                    let loaded = Self.readFileWithSnapshot(at: stdExisting)
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         self.text = loaded.text
                         self.savedText = loaded.text
+                        self.diskSnapshot = loaded.snapshot
                         self.lineCount = EditorTextMetrics.lineCount(in: loaded.text)
                         self.loadError = loaded.loadError
                         self.isLoading = false
                     }
                 }
             } else {
-                let loaded = EditorTabModel.readFileSync(at: stdExisting)
+                let loaded = Self.readFileWithSnapshot(at: stdExisting)
                 self.text = loaded.text
                 self.savedText = loaded.text
+                self.diskSnapshot = loaded.snapshot
                 self.lineCount = EditorTextMetrics.lineCount(in: loaded.text)
                 self.loadError = loaded.loadError
             }
@@ -94,6 +240,7 @@ public final class EmbeddedEditorModel {
             self.isEditingFilename = true
             self.text = ""
             self.savedText = ""
+            self.diskSnapshot = nil
             self.lineCount = 1
         }
     }
@@ -118,38 +265,190 @@ public final class EmbeddedEditorModel {
         return raw
     }
 
-    @discardableResult
-    public func save() -> Bool {
-        guard !isReadOnly && !isLoading else {
-            errorMessage = loadError ?? (isLoading ? "Document is still loading." : "This file is read-only and cannot be saved.")
+    public func detectExternalConflict(fileManager: FileManager = .default) -> EmbeddedEditorExternalConflict? {
+        guard let fileURL, let baseline = diskSnapshot else {
+            return nil
+        }
+        let stdURL = EditorFileNode.standardize(fileURL)
+        guard fileManager.fileExists(atPath: stdURL.path) else {
+            return EmbeddedEditorExternalConflict(
+                kind: .deletedExternally,
+                fileURL: stdURL,
+                diskModifiedDate: nil,
+                expectedModifiedDate: baseline.modifiedDate
+            )
+        }
+        guard let current = EmbeddedEditorFileSnapshot.capture(at: stdURL, fileManager: fileManager) else {
+            return EmbeddedEditorExternalConflict(
+                kind: .modifiedExternally,
+                fileURL: stdURL,
+                diskModifiedDate: nil,
+                expectedModifiedDate: baseline.modifiedDate
+            )
+        }
+
+        let identityChanged: Bool = {
+            if let oldID = baseline.fileIdentifier, let newID = current.fileIdentifier, oldID != newID {
+                return true
+            }
+            if let oldDev = baseline.deviceIdentifier, let newDev = current.deviceIdentifier, oldDev != newDev {
+                return true
+            }
             return false
+        }()
+
+        if identityChanged {
+            return EmbeddedEditorExternalConflict(
+                kind: .replacedExternally,
+                fileURL: stdURL,
+                diskModifiedDate: current.modifiedDate,
+                expectedModifiedDate: baseline.modifiedDate
+            )
+        }
+        if current.contentHash != baseline.contentHash || current.fileSize != baseline.fileSize {
+            return EmbeddedEditorExternalConflict(
+                kind: .modifiedExternally,
+                fileURL: stdURL,
+                diskModifiedDate: current.modifiedDate,
+                expectedModifiedDate: baseline.modifiedDate
+            )
+        }
+        return nil
+    }
+
+    public func saveWithResult(forceOverwrite: Bool = false) -> EmbeddedEditorSaveResult {
+        guard !isReadOnly && !isLoading else {
+            let msg = loadError ?? (isLoading ? "Document is still loading." : "This file is read-only and cannot be saved.")
+            errorMessage = msg
+            return .failed(msg)
         }
 
         let trimmed = filenameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.contains("/"), !trimmed.contains(":") else {
-            errorMessage = (trimmed == "." || trimmed == "..")
+            let msg = (trimmed == "." || trimmed == "..")
                 ? "Invalid file name."
                 : "Filename cannot be empty or contain “/” or “:”."
+            errorMessage = msg
             isEditingFilename = true
-            return false
+            return .failed(msg)
         }
 
         let destination = fileURL ?? targetDirectory.appendingPathComponent(trimmed)
-        if fileURL == nil && FileManager.default.fileExists(atPath: destination.path) {
-            errorMessage = "A file named “\(trimmed)” already exists in this folder."
+        if fileURL == nil && !forceOverwrite && FileManager.default.fileExists(atPath: destination.path) {
+            let msg = "A file named “\(trimmed)” already exists in this folder."
+            errorMessage = msg
             isEditingFilename = true
-            return false
+            return .failed(msg)
+        }
+
+        if fileURL != nil && !forceOverwrite, let conflict = detectExternalConflict() {
+            externalConflict = conflict
+            errorMessage = nil
+            return .conflict(conflict)
         }
 
         do {
-            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try text.write(to: destination, atomically: true, encoding: .utf8)
-            fileURL = EditorFileNode.standardize(destination)
-            filenameDraft = destination.lastPathComponent
+            let stdDestination = EditorFileNode.standardize(destination)
+            try FileManager.default.createDirectory(at: stdDestination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = Data(text.utf8)
+            try data.write(to: stdDestination, options: [.atomic])
+            fileURL = stdDestination
+            filenameDraft = stdDestination.lastPathComponent
             savedText = text
+            diskSnapshot = EmbeddedEditorFileSnapshot.capture(at: stdDestination, data: data)
+            externalConflict = nil
             isEditingFilename = false
             errorMessage = nil
-            onDidSave?(destination)
+            onDidSave?(stdDestination)
+            return .saved(stdDestination)
+        } catch {
+            errorMessage = error.localizedDescription
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    @discardableResult
+    public func save(forceOverwrite: Bool = false) -> Bool {
+        if case .saved = saveWithResult(forceOverwrite: forceOverwrite) {
+            return true
+        }
+        return false
+    }
+
+    public func saveAndClose() {
+        switch saveWithResult(forceOverwrite: false) {
+        case .saved:
+            pendingCloseAfterConflictResolution = false
+            onRequestClose?()
+        case .conflict:
+            pendingCloseAfterConflictResolution = true
+        case .failed:
+            pendingCloseAfterConflictResolution = false
+        }
+    }
+
+    @discardableResult
+    public func overwriteAfterConflict() -> Bool {
+        let shouldClose = pendingCloseAfterConflictResolution
+        if save(forceOverwrite: true) {
+            pendingCloseAfterConflictResolution = false
+            if shouldClose {
+                onRequestClose?()
+            }
+            return true
+        }
+        return false
+    }
+
+    @discardableResult
+    public func reloadFromDisk() -> Bool {
+        guard let fileURL else { return false }
+        let stdURL = EditorFileNode.standardize(fileURL)
+        guard FileManager.default.fileExists(atPath: stdURL.path) else {
+            errorMessage = "“\(stdURL.lastPathComponent)” no longer exists on disk."
+            return false
+        }
+        let loaded = Self.readFileWithSnapshot(at: stdURL)
+        self.text = loaded.text
+        self.savedText = loaded.text
+        self.diskSnapshot = loaded.snapshot
+        self.lineCount = EditorTextMetrics.lineCount(in: loaded.text)
+        self.loadError = loaded.loadError
+        self.externalConflict = nil
+        self.pendingCloseAfterConflictResolution = false
+        self.errorMessage = nil
+        return loaded.loadError == nil
+    }
+
+    @discardableResult
+    public func saveAs(to destinationURL: URL) -> Bool {
+        guard !isReadOnly && !isLoading else {
+            errorMessage = loadError ?? (isLoading ? "Document is still loading." : "This file is read-only and cannot be saved.")
+            return false
+        }
+        let stdDestination = EditorFileNode.standardize(destinationURL)
+        let name = stdDestination.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != ".", name != ".." else {
+            errorMessage = "Invalid file name."
+            return false
+        }
+        let shouldClose = pendingCloseAfterConflictResolution
+        do {
+            try FileManager.default.createDirectory(at: stdDestination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = Data(text.utf8)
+            try data.write(to: stdDestination, options: [.atomic])
+            fileURL = stdDestination
+            filenameDraft = stdDestination.lastPathComponent
+            savedText = text
+            diskSnapshot = EmbeddedEditorFileSnapshot.capture(at: stdDestination, data: data)
+            externalConflict = nil
+            pendingCloseAfterConflictResolution = false
+            isEditingFilename = false
+            errorMessage = nil
+            onDidSave?(stdDestination)
+            if shouldClose {
+                onRequestClose?()
+            }
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -157,9 +456,97 @@ public final class EmbeddedEditorModel {
         }
     }
 
-    public func saveAndClose() {
-        if save() {
-            onRequestClose?()
+    @discardableResult
+    public func presentSaveAsPanel() -> Bool {
+        let panel = NSSavePanel()
+        panel.title = "Save Copy As"
+        panel.prompt = "Save As"
+        panel.canCreateDirectories = true
+        let baseDir = fileURL?.deletingLastPathComponent() ?? targetDirectory
+        panel.directoryURL = baseDir
+        let baseName = fileURL?.lastPathComponent ?? filenameDraft
+        let ext = (baseName as NSString).pathExtension
+        let stem = ext.isEmpty ? baseName : (baseName as NSString).deletingPathExtension
+        panel.nameFieldStringValue = ext.isEmpty ? "\(stem) copy" : "\(stem) copy.\(ext)"
+        if panel.runModal() == .OK, let chosenURL = panel.url {
+            return saveAs(to: chosenURL)
+        }
+        return false
+    }
+
+    public func cancelExternalConflict() {
+        externalConflict = nil
+        pendingCloseAfterConflictResolution = false
+    }
+
+    public enum ConflictResolutionAction: Equatable, Sendable {
+        case reload
+        case overwrite
+        case saveAs(URL?)
+        case cancel
+    }
+
+    /// Saves before closing a window or quitting the app, routing external conflicts through
+    /// an explicit resolution handler instead of silently overwriting disk changes.
+    /// Returns `true` only when it is safe to proceed with closing/quitting.
+    public func resolveSaveForCloseOrQuit(
+        promptConflict: (EmbeddedEditorExternalConflict) -> ConflictResolutionAction
+    ) -> Bool {
+        switch saveWithResult(forceOverwrite: false) {
+        case .saved:
+            return true
+        case let .conflict(conflict):
+            switch promptConflict(conflict) {
+            case .overwrite:
+                return save(forceOverwrite: true)
+            case let .saveAs(explicitURL):
+                if let explicitURL {
+                    return saveAs(to: explicitURL)
+                }
+                return presentSaveAsPanel()
+            case .reload:
+                _ = reloadFromDisk()
+                return false
+            case .cancel:
+                cancelExternalConflict()
+                return false
+            }
+        case .failed:
+            return false
+        }
+    }
+
+    /// Presents a native AppKit modal alert for resolving an external-edit conflict during window close or app quit.
+    public static func promptConflictAlert(for conflict: EmbeddedEditorExternalConflict) -> ConflictResolutionAction {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = conflict.title
+        alert.informativeText = conflict.message
+        alert.addButton(withTitle: "Save As…")
+        alert.addButton(withTitle: "Overwrite")
+        if conflict.canReload {
+            alert.addButton(withTitle: "Reload")
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                return .saveAs(nil)
+            case .alertSecondButtonReturn:
+                return .overwrite
+            case .alertThirdButtonReturn:
+                return .reload
+            default:
+                return .cancel
+            }
+        } else {
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                return .saveAs(nil)
+            case .alertSecondButtonReturn:
+                return .overwrite
+            default:
+                return .cancel
+            }
         }
     }
 
@@ -173,6 +560,8 @@ public final class EmbeddedEditorModel {
 
     public func discardAndClose() {
         showUnsavedCloseConfirm = false
+        externalConflict = nil
+        pendingCloseAfterConflictResolution = false
         onRequestClose?()
     }
 
@@ -462,6 +851,52 @@ public struct EmbeddedEditorView: View {
                 .background(theme.redColor.opacity(0.14))
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(theme.redColor.opacity(0.35)).frame(height: 1)
+                }
+            } else if let conflict = model.externalConflict {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                        Text(conflict.title)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                        Spacer()
+                    }
+                    Text(conflict.message)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.fgOnBgColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        if conflict.canReload {
+                            Button("Reload") {
+                                _ = model.reloadFromDisk()
+                            }
+                            .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                            .help("Discard local edits and reload the file from disk")
+                        }
+                        Button("Save As…") {
+                            _ = model.presentSaveAsPanel()
+                        }
+                        .buttonStyle(SuiteButtonStyle(.primary, size: .compact, theme: theme))
+                        .help("Save your changes to a new file without overwriting disk changes")
+                        Button("Overwrite") {
+                            _ = model.overwriteAfterConflict()
+                        }
+                        .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme))
+                        .help("Explicitly overwrite the file on disk with your editor buffer")
+                        Spacer()
+                        Button("Cancel") {
+                            model.cancelExternalConflict()
+                        }
+                        .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(theme.orangeColor.opacity(0.14))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(theme.orangeColor.opacity(0.38)).frame(height: 1)
                 }
             } else if let errorMessage = model.errorMessage {
                 HStack(spacing: 6) {

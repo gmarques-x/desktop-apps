@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Window top bar:
 /// - Back/Forward live on each pane's path bar (not here).
-/// - Search box sits in the center; Split / Quad / Zoom controls sit on the right.
+/// - Search box + Filter popover sit in the center; Split / Quad / Zoom, Transfers, Command Palette, and Inspector sit on the right.
 public struct TopBarView: View {
     @Bindable var store: WorkspaceStore
     let theme: DotfilesThemePalette
@@ -19,9 +19,10 @@ public struct TopBarView: View {
         let isEmbeddedEditorOpen = store.embeddedEditorSession != nil
         let canZoom = store.panes.count > 1 && !isEmbeddedEditorOpen
         let title = activeTab.location.title(bootVolumeName: store.bootVolumeName)
+        let hasActiveTransfers = !store.operations.activeJobs.isEmpty
 
         DotfilesTopBar(theme: theme) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 DotfilesIconButton(
                     systemName: "sidebar.left",
                     tooltip: "Toggle Sidebar (⌥⌘S)",
@@ -35,6 +36,19 @@ public struct TopBarView: View {
                     store.toggleSidebar()
                 }
 
+                DotfilesIconButton(
+                    systemName: "command",
+                    tooltip: "Command Palette (⌘P)",
+                    accessibilityLabel: "Command Palette",
+                    isActive: store.commandPalette.isPresented,
+                    size: .toolbar,
+                    iconSize: 11.5,
+                    surface: .bgDim,
+                    theme: theme
+                ) {
+                    store.openCommandPalette()
+                }
+
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(theme.fgOnBgDimColor)
@@ -45,19 +59,43 @@ public struct TopBarView: View {
                     .allowsHitTesting(false)
             }
         } center: {
-            DotfilesSearchContainer(
-                text: Binding(
-                    get: { store.activePane.activeTab.filterQuery },
-                    set: { store.activePane.activeTab.filterQuery = $0 }
-                ),
-                placeholder: "Search",
-                theme: theme,
-                focusTrigger: store.searchFocusTrigger
-            )
-            .frame(minWidth: 160, idealWidth: 220, maxWidth: 260)
+            HStack(spacing: 4) {
+                DotfilesSearchContainer(
+                    text: Binding(
+                        get: { store.activePane.activeTab.filterQuery },
+                        set: { store.activePane.activeTab.filterQuery = $0 }
+                    ),
+                    placeholder: activeTab.searchCriteria.scope == .currentFolder ? "Filter folder" : "Search",
+                    theme: theme,
+                    focusTrigger: store.searchFocusTrigger
+                )
+                .frame(minWidth: 140, idealWidth: 205, maxWidth: 245)
+
+                DotfilesIconButton(
+                    systemName: "slider.horizontal.3",
+                    tooltip: "Search Filters & Scope",
+                    accessibilityLabel: "Search Filters",
+                    isActive: activeTab.searchCriteria.hasAdvancedFilters || store.searchCoordinator.isFilterPopoverOpen,
+                    size: .toolbar,
+                    iconSize: 11.5,
+                    surface: .bgDim,
+                    theme: theme
+                ) {
+                    store.searchCoordinator.isFilterPopoverOpen.toggle()
+                }
+                .popover(
+                    isPresented: Binding(
+                        get: { store.searchCoordinator.isFilterPopoverOpen },
+                        set: { store.searchCoordinator.isFilterPopoverOpen = $0 }
+                    ),
+                    arrowEdge: .bottom
+                ) {
+                    SearchFiltersPopoverView(store: store, theme: theme)
+                }
+            }
         } trailing: {
-            HStack(spacing: 8) {
-                // Right Layout Controls Cluster: Split H, Split V, Quad, Zoom/Restore
+            HStack(spacing: 6) {
+                // Layout Controls Cluster: Split H, Split V, Quad, Zoom/Restore
                 HStack(spacing: 2) {
                     DotfilesIconButton(
                         systemName: "rectangle.split.2x1",
@@ -125,6 +163,31 @@ public struct TopBarView: View {
 
                 // Trailing utilities
                 HStack(spacing: 2) {
+                    let hasTransferIssues = store.operations.hasRecentIssues
+                    DotfilesIconButton(
+                        systemName: hasActiveTransfers
+                            ? "arrow.triangle.2.circlepath.circle.fill"
+                            : (hasTransferIssues ? "exclamationmark.arrow.circlepath" : "arrow.left.arrow.right.circle"),
+                        tooltip: hasTransferIssues ? "Transfers (Some items need attention)" : "Transfers",
+                        accessibilityLabel: hasTransferIssues ? "Show Transfers, issues reported" : "Show Transfers",
+                        isActive: hasActiveTransfers || hasTransferIssues || store.operations.isTransferPopoverOpen,
+                        size: .toolbar,
+                        iconSize: 12,
+                        surface: .bgDim,
+                        theme: theme
+                    ) {
+                        store.operations.isTransferPopoverOpen.toggle()
+                    }
+                    .popover(
+                        isPresented: Binding(
+                            get: { store.operations.isTransferPopoverOpen },
+                            set: { store.operations.isTransferPopoverOpen = $0 }
+                        ),
+                        arrowEdge: .bottom
+                    ) {
+                        TransferManagerPopoverView(operations: store.operations, theme: theme)
+                    }
+
                     DotfilesIconButton(
                         systemName: store.activePane.showHiddenFiles ? "eye" : "eye.slash",
                         tooltip: "Toggle Hidden Files in Active Pane (⇧⌘.)",
@@ -148,6 +211,19 @@ public struct TopBarView: View {
                         theme: theme
                     ) {
                         store.reloadActiveTab()
+                    }
+
+                    DotfilesIconButton(
+                        systemName: "sidebar.right",
+                        tooltip: "Toggle Preview Inspector (⌥⌘I)",
+                        accessibilityLabel: "Toggle Preview Inspector",
+                        isActive: store.inspectorVisible,
+                        size: .toolbar,
+                        iconSize: 12,
+                        surface: .bgDim,
+                        theme: theme
+                    ) {
+                        store.toggleInspector()
                     }
                 }
             }
