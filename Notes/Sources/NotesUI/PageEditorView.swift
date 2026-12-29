@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 @Observable
 public final class PageEditorViewModel {
     public var focusedBlockID: UUID?
+    public var focusRequestToken: UInt64 = 0
+    public var focusCaretTarget: BlockCaretTarget = .end
     public var selectedBlockIDs: Set<UUID> = []
     public var selectionRange: NSRange = NSRange(location: 0, length: 0)
     public var slashQuery: String?
@@ -24,6 +26,13 @@ public final class PageEditorViewModel {
 
     public init() {}
 
+    public func requestFocus(blockID: UUID, caret: BlockCaretTarget = .end) {
+        selectedBlockIDs.removeAll()
+        focusedBlockID = blockID
+        focusCaretTarget = caret
+        focusRequestToken &+= 1
+    }
+
     public static func matchingBlockIDs(in document: MarkdownDocument, query: String) -> [UUID] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -38,6 +47,8 @@ public final class PageEditorViewModel {
             lastPageURL = url
             titleDraft = title
             focusedBlockID = nil
+            focusCaretTarget = .end
+            selectionRange = NSRange(location: 0, length: 0)
             selectedBlockIDs.removeAll()
             slashQuery = nil
             slashBlockID = nil
@@ -201,22 +212,17 @@ public struct PageEditorView: View {
                             .padding(.bottom, 10)
                             .onSubmit {
                                 commitTitleRename()
+                                focusFirstBlockOrCreate(doc: doc)
                             }
 
                         DotfilesDivider(theme: theme, subtle: true)
                             .padding(.leading, 40)
                             .padding(.bottom, 14)
 
-                        // Floating inline formatting bar when text is selected
-                        if vm.focusedBlockID != nil && vm.selectionRange.length > 0 {
-                            formattingBar(doc: doc)
-                                .padding(.leading, 40)
-                                .padding(.bottom, 8)
-                        }
-
                         // Blocks
                         let numberedMap = computeNumberedIndices(blocks: doc.blocks)
                         ForEach(Array(doc.blocks.enumerated()), id: \.element.id) { idx, block in
+                            let isSlashActiveOnBlock = (vm.slashQuery != nil && vm.slashBlockID == block.id)
                             VStack(alignment: .leading, spacing: 4) {
                                 BlockRowView(
                                     block: block,
@@ -224,6 +230,10 @@ public struct PageEditorView: View {
                                     numberedIndex: numberedMap[block.id] ?? 1,
                                     pageURL: pageURL,
                                     isFocused: vm.focusedBlockID == block.id,
+                                    focusRequestToken: vm.focusRequestToken,
+                                    focusCaretTarget: vm.focusCaretTarget,
+                                    isSlashMenuActive: isSlashActiveOnBlock,
+                                    preserveSelectionWhenUnfocused: vm.linkPromptVisible && vm.linkTargetBlockID == block.id,
                                     isMultiSelected: vm.selectedBlockIDs.contains(block.id),
                                     isFindMatch: findMatchSet.contains(block.id),
                                     isActiveFindMatch: activeFindBlockID == block.id,
@@ -231,6 +241,11 @@ public struct PageEditorView: View {
                                     theme: theme,
                                     onFocus: { shift in
                                         if shift {
+                                            if vm.selectedBlockIDs.isEmpty,
+                                               let current = vm.focusedBlockID,
+                                               current != block.id {
+                                                vm.selectedBlockIDs.insert(current)
+                                            }
                                             if vm.selectedBlockIDs.contains(block.id) {
                                                 vm.selectedBlockIDs.remove(block.id)
                                             } else {
@@ -238,6 +253,10 @@ public struct PageEditorView: View {
                                             }
                                         } else {
                                             vm.selectedBlockIDs.removeAll()
+                                            if vm.slashBlockID != block.id {
+                                                vm.slashQuery = nil
+                                                vm.slashBlockID = nil
+                                            }
                                             if block.kind.isTextEditable {
                                                 vm.focusedBlockID = block.id
                                             }
@@ -277,7 +296,7 @@ public struct PageEditorView: View {
                                     onMergePrevious: {
                                         mergeWithPrevious(blockID: block.id)
                                     },
-                                    onMoveFocusUp: {
+                                    onMoveFocusUp: { preferredX in
                                         if let q = vm.slashQuery, vm.slashBlockID == block.id {
                                             let count = SlashCommandItem.filtered(query: q).count
                                             if count > 0 {
@@ -285,9 +304,9 @@ public struct PageEditorView: View {
                                                 return
                                             }
                                         }
-                                        moveFocus(from: idx, delta: -1, blocks: doc.blocks)
+                                        moveFocus(from: idx, delta: -1, blocks: doc.blocks, caret: .visualLine(fromTop: false, x: preferredX))
                                     },
-                                    onMoveFocusDown: {
+                                    onMoveFocusDown: { preferredX in
                                         if let q = vm.slashQuery, vm.slashBlockID == block.id {
                                             let count = SlashCommandItem.filtered(query: q).count
                                             if count > 0 {
@@ -295,7 +314,13 @@ public struct PageEditorView: View {
                                                 return
                                             }
                                         }
-                                        moveFocus(from: idx, delta: 1, blocks: doc.blocks)
+                                        moveFocus(from: idx, delta: 1, blocks: doc.blocks, caret: .visualLine(fromTop: true, x: preferredX))
+                                    },
+                                    onMoveFocusLeft: {
+                                        moveFocus(from: idx, delta: -1, blocks: doc.blocks, caret: .end)
+                                    },
+                                    onMoveFocusRight: {
+                                        moveFocus(from: idx, delta: 1, blocks: doc.blocks, caret: .start)
                                     },
                                     onIndentChange: { delta in
                                         changeIndent(blockID: block.id, delta: delta)
@@ -371,8 +396,17 @@ public struct PageEditorView: View {
                     }
                 }
 
+                // Floating inline formatting bar overlaid without shifting scroll content
+                if vm.focusedBlockID != nil && vm.selectionRange.length > 0 && !vm.linkPromptVisible {
+                    formattingBar(doc: doc)
+                        .padding(.top, 10)
+                        .transition(.opacity)
+                        .zIndex(20)
+                }
+
                 if vm.linkPromptVisible {
                     linkPromptModal
+                        .zIndex(30)
                 }
             }
         }
@@ -495,6 +529,14 @@ public struct PageEditorView: View {
         store.renameEntry(url: pageURL, kind: .page, to: trimmed)
     }
 
+    private func focusFirstBlockOrCreate(doc: MarkdownDocument) {
+        if let firstEditable = doc.blocks.first(where: { $0.kind.isTextEditable }) {
+            vm.requestFocus(blockID: firstEditable.id, caret: .start)
+        } else {
+            appendEmptyParagraph()
+        }
+    }
+
     private func updateBlock(id: UUID, kind: MarkdownBlockKind, coalesceKey: String?) {
         guard var doc = store.activeDocument,
               let idx = doc.blocks.firstIndex(where: { $0.id == id }) else { return }
@@ -511,13 +553,17 @@ public struct PageEditorView: View {
             doc.blocks[idx].kind = .divider
             let next = MarkdownBlock(kind: .paragraph([]))
             doc.blocks.insert(next, at: idx + 1)
-            vm.focusedBlockID = next.id
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            vm.requestFocus(blockID: next.id, caret: .start)
+            return
         case .codeBlock:
             doc.blocks[idx].kind = .codeBlock(language: "", code: result.remainder)
             vm.focusedBlockID = nil
         default:
             doc.blocks[idx].kind = replaceSpans(in: result.kind, with: remSpans)
-            vm.focusedBlockID = blockID
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            vm.requestFocus(blockID: blockID, caret: .start)
+            return
         }
         store.updateActiveDocument(doc, coalesceKey: nil)
     }
@@ -534,9 +580,9 @@ public struct PageEditorView: View {
                 doc.blocks[idx].kind = .diagram(title: "Diagram", relativePath: created.relativePath)
                 let next = MarkdownBlock(kind: .paragraph([]))
                 doc.blocks.insert(next, at: idx + 1)
-                vm.focusedBlockID = next.id
                 store.updateActiveDocument(doc, coalesceKey: nil)
                 store.saveActivePageImmediately()
+                vm.requestFocus(blockID: next.id, caret: .start)
             } catch {
                 store.alertErrorMessage = error.localizedDescription
             }
@@ -547,14 +593,18 @@ public struct PageEditorView: View {
             doc.blocks[idx].kind = .divider
             let next = MarkdownBlock(kind: .paragraph([]))
             doc.blocks.insert(next, at: idx + 1)
-            vm.focusedBlockID = next.id
             store.updateActiveDocument(doc, coalesceKey: nil)
+            vm.requestFocus(blockID: next.id, caret: .start)
             return
         }
 
         doc.blocks[idx].kind = blockKind(for: item.id, existingSpans: [])
         store.updateActiveDocument(doc, coalesceKey: nil)
-        vm.focusedBlockID = doc.blocks[idx].kind.isTextEditable ? blockID : nil
+        if doc.blocks[idx].kind.isTextEditable {
+            vm.requestFocus(blockID: blockID, caret: .start)
+        } else {
+            vm.focusedBlockID = nil
+        }
     }
 
     private func turnInto(blockID: UUID, commandID: String) {
@@ -563,6 +613,9 @@ public struct PageEditorView: View {
         let existingSpans = extractSpans(from: doc.blocks[idx].kind)
         doc.blocks[idx].kind = blockKind(for: commandID, existingSpans: existingSpans)
         store.updateActiveDocument(doc, coalesceKey: nil)
+        if doc.blocks[idx].kind.isTextEditable {
+            vm.requestFocus(blockID: blockID, caret: .end)
+        }
     }
 
     private func splitBlock(id: UUID, before: [InlineSpan], after: [InlineSpan]) {
@@ -573,7 +626,7 @@ public struct PageEditorView: View {
         if before.isEmpty && after.isEmpty && !isParagraph(currentKind) {
             doc.blocks[idx].kind = .paragraph([])
             store.updateActiveDocument(doc, coalesceKey: nil)
-            vm.focusedBlockID = id
+            vm.requestFocus(blockID: id, caret: .start)
             return
         }
         doc.blocks[idx].kind = replaceSpans(in: currentKind, with: before)
@@ -588,7 +641,7 @@ public struct PageEditorView: View {
         let nextBlock = MarkdownBlock(kind: nextKind)
         doc.blocks.insert(nextBlock, at: idx + 1)
         store.updateActiveDocument(doc, coalesceKey: nil)
-        vm.focusedBlockID = nextBlock.id
+        vm.requestFocus(blockID: nextBlock.id, caret: .start)
     }
 
     private func mergeWithPrevious(blockID: UUID) {
@@ -613,6 +666,7 @@ public struct PageEditorView: View {
             if !isParagraph(kind) {
                 doc.blocks[idx].kind = .paragraph(extractSpans(from: kind))
                 store.updateActiveDocument(doc, coalesceKey: nil)
+                vm.requestFocus(blockID: blockID, caret: .start)
                 return
             }
         }
@@ -624,18 +678,19 @@ public struct PageEditorView: View {
             vm.focusedBlockID = nil
             return
         }
+        let mergeOffset = (prev.kind.plainText as NSString).length
         let merged = extractSpans(from: prev.kind) + extractSpans(from: kind)
         doc.blocks[idx - 1].kind = replaceSpans(in: prev.kind, with: merged)
         doc.blocks.remove(at: idx)
         store.updateActiveDocument(doc, coalesceKey: nil)
-        vm.focusedBlockID = prev.id
+        vm.requestFocus(blockID: prev.id, caret: .offset(mergeOffset))
     }
 
-    private func moveFocus(from index: Int, delta: Int, blocks: [MarkdownBlock]) {
+    private func moveFocus(from index: Int, delta: Int, blocks: [MarkdownBlock], caret: BlockCaretTarget) {
         var next = index + delta
         while blocks.indices.contains(next) {
             if blocks[next].kind.isTextEditable {
-                vm.focusedBlockID = blocks[next].id
+                vm.requestFocus(blockID: blocks[next].id, caret: caret)
                 return
             }
             next += delta
@@ -663,19 +718,19 @@ public struct PageEditorView: View {
         let newBlock = MarkdownBlock(kind: .paragraph([]))
         doc.blocks.insert(newBlock, at: min(index + 1, doc.blocks.count))
         store.updateActiveDocument(doc, coalesceKey: nil)
-        vm.focusedBlockID = newBlock.id
+        vm.requestFocus(blockID: newBlock.id, caret: .start)
     }
 
     private func appendEmptyParagraph() {
         guard var doc = store.activeDocument else { return }
         if let last = doc.blocks.last, last.kind == .paragraph([]) {
-            vm.focusedBlockID = last.id
+            vm.requestFocus(blockID: last.id, caret: .end)
             return
         }
         let block = MarkdownBlock(kind: .paragraph([]))
         doc.blocks.append(block)
         store.updateActiveDocument(doc, coalesceKey: nil)
-        vm.focusedBlockID = block.id
+        vm.requestFocus(blockID: block.id, caret: .start)
     }
 
     private func duplicateBlock(index: Int) {

@@ -245,23 +245,38 @@ public enum PageEditorPrefixHelper {
     }
 }
 
-/// Auto-sizing AppKit NSTextView for active block editing with zero visible Markdown.
+public enum BlockCaretTarget: Equatable, Sendable {
+    case start
+    case end
+    case offset(Int)
+    case visualLine(fromTop: Bool, x: CGFloat)
+}
+
+/// Auto-sizing AppKit TextKit 1 NSTextView for seamless rich-text block editing with zero visible Markdown.
 public struct InlineRichTextView: NSViewRepresentable {
     public let spans: [InlineSpan]
     public let placeholder: String
     public let fontSize: CGFloat
     public let fontWeight: NSFont.Weight
+    public let strikethroughAll: Bool
     public let theme: NotesThemePalette
-    public let focusOnAppear: Bool
-    public let initialCaretAtEnd: Bool
+    public let isFocused: Bool
+    public let focusRequestToken: UInt64
+    public let focusCaretTarget: BlockCaretTarget
+    public let isSlashMenuActive: Bool
+    public let preserveSelectionWhenUnfocused: Bool
+    public let onDidFocus: () -> Void
+    public let onShiftClickBlock: () -> Void
     public let onSpansChange: ([InlineSpan]) -> Void
     public let onSelectionChange: (NSRange) -> Void
     public let onPrefixConvert: (PrefixConversionResult) -> Void
     public let onSlashTrigger: (String?) -> Void
     public let onSplitBlock: (_ before: [InlineSpan], _ after: [InlineSpan]) -> Void
     public let onMergePrevious: () -> Void
-    public let onMoveFocusUp: () -> Void
-    public let onMoveFocusDown: () -> Void
+    public let onMoveFocusUp: (_ preferredX: CGFloat) -> Void
+    public let onMoveFocusDown: (_ preferredX: CGFloat) -> Void
+    public let onMoveFocusLeft: () -> Void
+    public let onMoveFocusRight: () -> Void
     public let onIndentChange: (Int) -> Void
     public let onUndo: () -> Void
     public let onRedo: () -> Void
@@ -271,17 +286,25 @@ public struct InlineRichTextView: NSViewRepresentable {
         placeholder: String = "",
         fontSize: CGFloat = 14,
         fontWeight: NSFont.Weight = .regular,
+        strikethroughAll: Bool = false,
         theme: NotesThemePalette,
-        focusOnAppear: Bool = true,
-        initialCaretAtEnd: Bool = true,
+        isFocused: Bool = false,
+        focusRequestToken: UInt64 = 0,
+        focusCaretTarget: BlockCaretTarget = .end,
+        isSlashMenuActive: Bool = false,
+        preserveSelectionWhenUnfocused: Bool = false,
+        onDidFocus: @escaping () -> Void = {},
+        onShiftClickBlock: @escaping () -> Void = {},
         onSpansChange: @escaping ([InlineSpan]) -> Void,
         onSelectionChange: @escaping (NSRange) -> Void,
         onPrefixConvert: @escaping (PrefixConversionResult) -> Void,
         onSlashTrigger: @escaping (String?) -> Void,
         onSplitBlock: @escaping ([InlineSpan], [InlineSpan]) -> Void,
         onMergePrevious: @escaping () -> Void,
-        onMoveFocusUp: @escaping () -> Void,
-        onMoveFocusDown: @escaping () -> Void,
+        onMoveFocusUp: @escaping (CGFloat) -> Void,
+        onMoveFocusDown: @escaping (CGFloat) -> Void,
+        onMoveFocusLeft: @escaping () -> Void = {},
+        onMoveFocusRight: @escaping () -> Void = {},
         onIndentChange: @escaping (Int) -> Void,
         onUndo: @escaping () -> Void,
         onRedo: @escaping () -> Void
@@ -290,9 +313,15 @@ public struct InlineRichTextView: NSViewRepresentable {
         self.placeholder = placeholder
         self.fontSize = fontSize
         self.fontWeight = fontWeight
+        self.strikethroughAll = strikethroughAll
         self.theme = theme
-        self.focusOnAppear = focusOnAppear
-        self.initialCaretAtEnd = initialCaretAtEnd
+        self.isFocused = isFocused
+        self.focusRequestToken = focusRequestToken
+        self.focusCaretTarget = focusCaretTarget
+        self.isSlashMenuActive = isSlashMenuActive
+        self.preserveSelectionWhenUnfocused = preserveSelectionWhenUnfocused
+        self.onDidFocus = onDidFocus
+        self.onShiftClickBlock = onShiftClickBlock
         self.onSpansChange = onSpansChange
         self.onSelectionChange = onSelectionChange
         self.onPrefixConvert = onPrefixConvert
@@ -301,6 +330,8 @@ public struct InlineRichTextView: NSViewRepresentable {
         self.onMergePrevious = onMergePrevious
         self.onMoveFocusUp = onMoveFocusUp
         self.onMoveFocusDown = onMoveFocusDown
+        self.onMoveFocusLeft = onMoveFocusLeft
+        self.onMoveFocusRight = onMoveFocusRight
         self.onIndentChange = onIndentChange
         self.onUndo = onUndo
         self.onRedo = onRedo
@@ -311,102 +342,216 @@ public struct InlineRichTextView: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> BlockNSTextView {
-        let textView = BlockNSTextView()
+        let textView = BlockNSTextView.makeTextKit1()
         textView.delegate = context.coordinator
         textView.coordinator = context.coordinator
-        textView.drawsBackground = false
-        textView.isRichText = true
-        textView.allowsUndo = false
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.textContainerInset = .zero
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
+        textView.baseFontSize = fontSize
         textView.insertionPointColor = theme.nsAccentForegroundColor
+        textView.selectedTextAttributes = [
+            .backgroundColor: theme.nsSelectionBgColor,
+            .foregroundColor: theme.nsFgOnSelectionColor
+        ]
+        textView.linkTextAttributes = [
+            .foregroundColor: theme.nsAccentForegroundColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand
+        ]
 
         let attr = PageEditorPrefixHelper.nsAttributedString(
             from: spans,
             fontSize: fontSize,
             weight: fontWeight,
-            theme: theme
+            theme: theme,
+            strikethroughAll: strikethroughAll
         )
         textView.textStorage?.setAttributedString(attr)
         textView.typingAttributes = defaultTypingAttributes()
         textView.placeholderText = placeholder
         textView.placeholderColor = theme.nsFgSubtleColor
 
-        if focusOnAppear {
-            DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
-                let pos = initialCaretAtEnd ? (textView.string as NSString).length : 0
-                textView.setSelectedRange(NSRange(location: pos, length: 0))
+        let coord = context.coordinator
+        coord.lastAppliedSpans = spans
+        coord.lastFontSize = fontSize
+        coord.lastFontWeight = fontWeight
+        coord.lastStrikethroughAll = strikethroughAll
+        coord.lastThemeID = theme.id
+
+        if isFocused && focusRequestToken != 0 {
+            coord.lastHandledFocusToken = focusRequestToken
+            let token = focusRequestToken
+            let target = focusCaretTarget
+            DispatchQueue.main.async { [weak textView, weak coord] in
+                guard let textView, let coord,
+                      coord.lastHandledFocusToken == token,
+                      let window = textView.window else { return }
+                if window.firstResponder !== textView {
+                    window.makeFirstResponder(textView)
+                }
+                textView.applyCaretTarget(target)
+                textView.scrollRangeToVisible(textView.selectedRange())
             }
         }
         return textView
     }
 
     public func updateNSView(_ nsView: BlockNSTextView, context: Context) {
-        context.coordinator.parent = self
+        let coord = context.coordinator
+        coord.parent = self
+        nsView.baseFontSize = fontSize
+
+        let placeholderChanged = (nsView.placeholderText != placeholder)
         nsView.placeholderText = placeholder
         nsView.placeholderColor = theme.nsFgSubtleColor
         nsView.insertionPointColor = theme.nsAccentForegroundColor
-        nsView.typingAttributes = defaultTypingAttributes()
+        nsView.selectedTextAttributes = [
+            .backgroundColor: theme.nsSelectionBgColor,
+            .foregroundColor: theme.nsFgOnSelectionColor
+        ]
+        nsView.linkTextAttributes = [
+            .foregroundColor: theme.nsAccentForegroundColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand
+        ]
 
-        if !context.coordinator.isUpdatingFromUser {
-            let currentSpans = PageEditorPrefixHelper.spans(from: nsView.attributedString())
-            if currentSpans != spans {
-                let selected = nsView.selectedRange()
-                let attr = PageEditorPrefixHelper.nsAttributedString(
-                    from: spans,
-                    fontSize: fontSize,
-                    weight: fontWeight,
-                    theme: theme
-                )
-                nsView.textStorage?.setAttributedString(attr)
-                let maxLen = (nsView.string as NSString).length
-                let clampedLoc = min(selected.location, maxLen)
-                let clampedLen = min(selected.length, max(0, maxLen - clampedLoc))
+        let styleChanged = (coord.lastFontSize != fontSize)
+            || (coord.lastFontWeight != fontWeight)
+            || (coord.lastStrikethroughAll != strikethroughAll)
+            || (coord.lastThemeID != theme.id)
+        let spansChangedExternally = (coord.lastAppliedSpans != spans)
+
+        if (styleChanged || spansChangedExternally) && !nsView.hasMarkedText() {
+            let selected = nsView.selectedRange()
+            let attr = PageEditorPrefixHelper.nsAttributedString(
+                from: spans,
+                fontSize: fontSize,
+                weight: fontWeight,
+                theme: theme,
+                strikethroughAll: strikethroughAll
+            )
+            nsView.textStorage?.setAttributedString(attr)
+            nsView.typingAttributes = defaultTypingAttributes()
+            let maxLen = (nsView.string as NSString).length
+            let clampedLoc = min(selected.location, maxLen)
+            let clampedLen = min(selected.length, max(0, maxLen - clampedLoc))
+            if nsView.window?.firstResponder === nsView || preserveSelectionWhenUnfocused {
                 nsView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
             }
+            coord.lastAppliedSpans = spans
+            coord.lastFontSize = fontSize
+            coord.lastFontWeight = fontWeight
+            coord.lastStrikethroughAll = strikethroughAll
+            coord.lastThemeID = theme.id
+            nsView.syncTextContainerWidth()
+            nsView.invalidateIntrinsicContentSize()
+            nsView.needsDisplay = true
+        } else if placeholderChanged && nsView.string.isEmpty {
+            nsView.typingAttributes = defaultTypingAttributes()
+            nsView.needsDisplay = true
+        }
+
+        if isFocused && focusRequestToken != 0 && coord.lastHandledFocusToken != focusRequestToken {
+            coord.lastHandledFocusToken = focusRequestToken
+            let token = focusRequestToken
+            let target = focusCaretTarget
+            DispatchQueue.main.async { [weak nsView, weak coord] in
+                guard let nsView, let coord,
+                      coord.lastHandledFocusToken == token,
+                      let window = nsView.window else { return }
+                if window.firstResponder !== nsView {
+                    window.makeFirstResponder(nsView)
+                }
+                nsView.applyCaretTarget(target)
+                nsView.scrollRangeToVisible(nsView.selectedRange())
+            }
+        } else if !isFocused && !preserveSelectionWhenUnfocused && nsView.selectedRange().length > 0 {
+            let loc = nsView.selectedRange().location
+            nsView.setSelectedRange(NSRange(location: loc, length: 0))
         }
     }
 
     public func sizeThatFits(_ proposal: ProposedViewSize, nsView: BlockNSTextView, context: Context) -> CGSize? {
-        let width = max(120, proposal.width ?? 600)
-        nsView.textContainer?.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        nsView.layoutManager?.ensureLayout(for: nsView.textContainer!)
-        let used = nsView.layoutManager?.usedRect(for: nsView.textContainer!) ?? .zero
-        let minHeight = ceil(fontSize * 1.48)
-        return CGSize(width: width, height: max(minHeight, ceil(used.height + 2)))
+        let width: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 {
+            width = max(120, proposedWidth)
+        } else if nsView.bounds.width > 1 {
+            width = nsView.bounds.width
+        } else {
+            width = 600
+        }
+        let height = nsView.measuredHeight(forWidth: width)
+        return CGSize(width: width, height: height)
     }
 
-    private func defaultTypingAttributes() -> [NSAttributedString.Key: Any] {
+    func defaultTypingAttributes() -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = fontSize >= 18 ? 3 : 5
-        return [
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: fontSize, weight: fontWeight),
-            .foregroundColor: theme.nsFgOnBgColor,
+            .foregroundColor: strikethroughAll ? theme.nsFgMutedColor : theme.nsFgOnBgColor,
             .paragraphStyle: paragraph
         ]
+        if strikethroughAll {
+            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        return attrs
     }
 
     @MainActor
     public final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: InlineRichTextView
-        var isUpdatingFromUser = false
+        var lastAppliedSpans: [InlineSpan]?
+        var lastFontSize: CGFloat = 0
+        var lastFontWeight: NSFont.Weight = .regular
+        var lastStrikethroughAll: Bool = false
+        var lastThemeID: String = ""
+        var lastHandledFocusToken: UInt64 = 0
 
         init(_ parent: InlineRichTextView) {
             self.parent = parent
         }
 
+        func handleDidBecomeFirstResponder(on textView: BlockNSTextView) {
+            if !parent.isFocused {
+                parent.onDidFocus()
+            }
+            parent.onSelectionChange(textView.selectedRange())
+        }
+
+        func handleDidResignFirstResponder(on textView: BlockNSTextView) {
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                guard textView.window?.firstResponder !== textView else { return }
+                guard !self.parent.preserveSelectionWhenUnfocused else { return }
+                if textView.selectedRange().length > 0 {
+                    let loc = textView.selectedRange().location
+                    textView.setSelectedRange(NSRange(location: loc, length: 0))
+                }
+                if self.parent.isFocused {
+                    self.parent.onSelectionChange(NSRange(location: textView.selectedRange().location, length: 0))
+                }
+            }
+        }
+
+        func ensureValidTypingAttributes(on textView: BlockNSTextView) {
+            if textView.string.isEmpty || textView.typingAttributes[.font] == nil || textView.typingAttributes[.paragraphStyle] == nil {
+                textView.typingAttributes = parent.defaultTypingAttributes()
+            }
+        }
+
         public func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? BlockNSTextView else { return }
-            isUpdatingFromUser = true
-            defer { isUpdatingFromUser = false }
+            textView.syncTextContainerWidth()
+            textView.invalidateIntrinsicContentSize()
+
+            // Never interfere mid-composition (e.g. accented dead keys or IME).
+            if textView.hasMarkedText() {
+                return
+            }
+
+            if textView.string.isEmpty {
+                textView.typingAttributes = parent.defaultTypingAttributes()
+                textView.needsDisplay = true
+            }
 
             let plain = textView.string
             if let prefix = PageEditorPrefixHelper.detectPrefix(in: plain) {
@@ -423,20 +568,43 @@ public struct InlineRichTextView: NSViewRepresentable {
             }
 
             let updated = PageEditorPrefixHelper.spans(from: textView.attributedString())
+            lastAppliedSpans = updated
             parent.onSpansChange(updated)
-            textView.invalidateIntrinsicContentSize()
         }
 
         public func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
-            parent.onSelectionChange(textView.selectedRange())
+            if textView.window?.firstResponder === textView || parent.isFocused {
+                parent.onSelectionChange(textView.selectedRange())
+            }
+        }
+
+        public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            if let url = link as? URL {
+                NSWorkspace.shared.open(url)
+                return true
+            }
+            if let str = link as? String, let url = URL(string: str) {
+                NSWorkspace.shared.open(url)
+                return true
+            }
+            return false
         }
 
         public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             let nsString = textView.string as NSString
             let sel = textView.selectedRange()
 
+            if commandSelector == #selector(NSResponder.insertLineBreak(_:)) {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
                 let attr = textView.attributedString()
                 let beforeAttr = attr.attributedSubstring(from: NSRange(location: 0, length: sel.location))
                 let afterLoc = min(nsString.length, sel.location + sel.length)
@@ -454,13 +622,35 @@ public struct InlineRichTextView: NSViewRepresentable {
                 return true
             }
 
-            if commandSelector == #selector(NSResponder.moveUp(_:)) && sel.location == 0 {
-                parent.onMoveFocusUp()
+            if commandSelector == #selector(NSResponder.moveUp(_:)) {
+                if parent.isSlashMenuActive {
+                    parent.onMoveFocusUp(0)
+                    return true
+                }
+                if let blockTV = textView as? BlockNSTextView, blockTV.isCaretOnFirstVisualLine() {
+                    parent.onMoveFocusUp(blockTV.caretVisualRect().minX)
+                    return true
+                }
+            }
+
+            if commandSelector == #selector(NSResponder.moveDown(_:)) {
+                if parent.isSlashMenuActive {
+                    parent.onMoveFocusDown(0)
+                    return true
+                }
+                if let blockTV = textView as? BlockNSTextView, blockTV.isCaretOnLastVisualLine() {
+                    parent.onMoveFocusDown(blockTV.caretVisualRect().minX)
+                    return true
+                }
+            }
+
+            if commandSelector == #selector(NSResponder.moveLeft(_:)) && sel.location == 0 && sel.length == 0 {
+                parent.onMoveFocusLeft()
                 return true
             }
 
-            if commandSelector == #selector(NSResponder.moveDown(_:)) && sel.location >= nsString.length {
-                parent.onMoveFocusDown()
+            if commandSelector == #selector(NSResponder.moveRight(_:)) && sel.location >= nsString.length && sel.length == 0 {
+                parent.onMoveFocusRight()
                 return true
             }
 
@@ -475,7 +665,10 @@ public struct InlineRichTextView: NSViewRepresentable {
             }
 
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                parent.onSlashTrigger(nil)
+                if parent.isSlashMenuActive {
+                    parent.onSlashTrigger(nil)
+                    return true
+                }
                 return false
             }
 
@@ -486,13 +679,228 @@ public struct InlineRichTextView: NSViewRepresentable {
 
 public final class BlockNSTextView: NSTextView {
     weak var coordinator: InlineRichTextView.Coordinator?
+    public var baseFontSize: CGFloat = 14
     var placeholderText: String = ""
     var placeholderColor: NSColor = .secondaryLabelColor
+    private var isMeasuringLayout: Bool = false
+
+    public static func makeTextKit1() -> BlockNSTextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        container.heightTracksTextView = false
+        container.lineFragmentPadding = 0
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+
+        let textView = BlockNSTextView(frame: .zero, textContainer: container)
+        textView.drawsBackground = false
+        textView.isRichText = true
+        textView.importsGraphics = false
+        textView.allowsUndo = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.textContainerInset = .zero
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.autoresizingMask = []
+        return textView
+    }
+
+    public func syncTextContainerWidth() {
+        guard !isMeasuringLayout, let tc = textContainer, bounds.width > 1 else { return }
+        let targetWidth = bounds.width
+        if abs(tc.containerSize.width - targetWidth) > 0.25 || tc.containerSize.height < 1_000_000 {
+            tc.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            layoutManager?.ensureLayout(for: tc)
+        }
+    }
+
+    public func measuredHeight(forWidth width: CGFloat) -> CGFloat {
+        let minHeight = ceil(baseFontSize * 1.48)
+        guard let tc = textContainer, let lm = layoutManager else {
+            return minHeight
+        }
+        let safeWidth = max(1, width)
+        let restoreWidth = bounds.width > 1 ? bounds.width : safeWidth
+        isMeasuringLayout = true
+        defer {
+            if abs(tc.containerSize.width - restoreWidth) > 0.25 {
+                tc.containerSize = NSSize(width: restoreWidth, height: CGFloat.greatestFiniteMagnitude)
+                lm.ensureLayout(for: tc)
+            }
+            isMeasuringLayout = false
+        }
+        if abs(tc.containerSize.width - safeWidth) > 0.25 || tc.containerSize.height < 1_000_000 {
+            tc.containerSize = NSSize(width: safeWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        lm.ensureLayout(for: tc)
+        let used = lm.usedRect(for: tc)
+        let extra = lm.extraLineFragmentRect
+        let contentMaxY = max(used.maxY, extra.isEmpty ? 0 : extra.maxY)
+        return max(minHeight, ceil(contentMaxY + textContainerInset.height * 2 + 2))
+    }
+
+    public override var intrinsicContentSize: NSSize {
+        let width = bounds.width > 1 ? bounds.width : 600
+        return NSSize(width: NSView.noIntrinsicMetric, height: measuredHeight(forWidth: width))
+    }
+
+    public override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = abs(newSize.width - frame.size.width) > 0.25
+        super.setFrameSize(newSize)
+        guard !isMeasuringLayout else { return }
+        syncTextContainerWidth()
+        if widthChanged && newSize.width > 1 {
+            let needed = measuredHeight(forWidth: newSize.width)
+            if abs(needed - newSize.height) > 0.5 {
+                invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
+    public override func layout() {
+        super.layout()
+        syncTextContainerWidth()
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            coordinator?.handleDidBecomeFirstResponder(on: self)
+        }
+        return accepted
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            coordinator?.handleDidResignFirstResponder(on: self)
+        }
+        return resigned
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.shift), window?.firstResponder !== self {
+            coordinator?.parent.onShiftClickBlock()
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    public override func paste(_ sender: Any?) {
+        guard let raw = NSPasteboard.general.string(forType: .string) else {
+            super.pasteAsPlainText(sender)
+            return
+        }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        coordinator?.ensureValidTypingAttributes(on: self)
+        insertText(normalized, replacementRange: selectedRange())
+    }
+
+    public func caretVisualRect() -> NSRect {
+        guard let lm = layoutManager, let tc = textContainer else { return .zero }
+        syncTextContainerWidth()
+        lm.ensureLayout(for: tc)
+        let ns = string as NSString
+        let loc = max(0, min(selectedRange().location, ns.length))
+        if ns.length == 0 {
+            return lm.extraLineFragmentRect
+        }
+        if loc == ns.length, !lm.extraLineFragmentRect.isEmpty {
+            return NSRect(x: lm.extraLineFragmentRect.minX, y: lm.extraLineFragmentRect.minY, width: 1, height: lm.extraLineFragmentRect.height)
+        }
+        if loc == ns.length {
+            let lastGlyph = lm.glyphIndexForCharacter(at: ns.length - 1)
+            let lineRect = lm.lineFragmentRect(forGlyphAt: lastGlyph, effectiveRange: nil)
+            let glyphBounds = lm.boundingRect(forGlyphRange: NSRange(location: lastGlyph, length: 1), in: tc)
+            return NSRect(x: glyphBounds.maxX, y: lineRect.minY, width: 1, height: lineRect.height)
+        }
+        let glyphIdx = lm.glyphIndexForCharacter(at: loc)
+        let lineRect = lm.lineFragmentRect(forGlyphAt: glyphIdx, effectiveRange: nil)
+        let glyphLoc = lm.location(forGlyphAt: glyphIdx)
+        return NSRect(x: lineRect.minX + glyphLoc.x, y: lineRect.minY, width: 1, height: lineRect.height)
+    }
+
+    public func isCaretOnFirstVisualLine() -> Bool {
+        let sel = selectedRange()
+        guard sel.length == 0 else { return false }
+        let len = (string as NSString).length
+        guard len > 0 else { return true }
+        guard let lm = layoutManager, let tc = textContainer else { return sel.location == 0 }
+        syncTextContainerWidth()
+        lm.ensureLayout(for: tc)
+        let firstLineRect = lm.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        return abs(caretVisualRect().minY - firstLineRect.minY) <= 1.5
+    }
+
+    public func isCaretOnLastVisualLine() -> Bool {
+        let sel = selectedRange()
+        guard sel.length == 0 else { return false }
+        let len = (string as NSString).length
+        guard len > 0 else { return true }
+        guard let lm = layoutManager, let tc = textContainer else { return sel.location >= len }
+        syncTextContainerWidth()
+        lm.ensureLayout(for: tc)
+        let extra = lm.extraLineFragmentRect
+        let lastLineMinY: CGFloat
+        if !extra.isEmpty {
+            lastLineMinY = extra.minY
+        } else {
+            let totalGlyphs = lm.numberOfGlyphs
+            guard totalGlyphs > 0 else { return true }
+            lastLineMinY = lm.lineFragmentRect(forGlyphAt: totalGlyphs - 1, effectiveRange: nil).minY
+        }
+        return abs(caretVisualRect().minY - lastLineMinY) <= 1.5
+    }
+
+    public func characterOffset(onFirstLine: Bool, preferredX: CGFloat) -> Int {
+        let ns = string as NSString
+        guard ns.length > 0, let lm = layoutManager, let tc = textContainer else { return 0 }
+        syncTextContainerWidth()
+        lm.ensureLayout(for: tc)
+        let targetRect: NSRect
+        if onFirstLine {
+            targetRect = lm.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        } else if !lm.extraLineFragmentRect.isEmpty {
+            return ns.length
+        } else {
+            let totalGlyphs = lm.numberOfGlyphs
+            guard totalGlyphs > 0 else { return 0 }
+            targetRect = lm.lineFragmentRect(forGlyphAt: totalGlyphs - 1, effectiveRange: nil)
+        }
+        let clampedX = max(targetRect.minX, min(preferredX, targetRect.maxX))
+        let point = NSPoint(x: clampedX, y: targetRect.midY)
+        return min(ns.length, characterIndexForInsertion(at: point))
+    }
+
+    public func applyCaretTarget(_ target: BlockCaretTarget) {
+        let len = (string as NSString).length
+        let pos: Int
+        switch target {
+        case .start:
+            pos = 0
+        case .end:
+            pos = len
+        case let .offset(raw):
+            pos = max(0, min(raw, len))
+        case let .visualLine(fromTop, x):
+            pos = characterOffset(onFirstLine: fromTop, preferredX: x)
+        }
+        setSelectedRange(NSRange(location: pos, length: 0))
+    }
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty && !placeholderText.isEmpty {
-            let font = typingAttributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
+            let font = typingAttributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: baseFontSize)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: placeholderColor

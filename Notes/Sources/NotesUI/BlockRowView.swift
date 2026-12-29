@@ -8,6 +8,10 @@ public struct BlockRowView: View {
     public let numberedIndex: Int
     public let pageURL: URL
     public let isFocused: Bool
+    public let focusRequestToken: UInt64
+    public let focusCaretTarget: BlockCaretTarget
+    public let isSlashMenuActive: Bool
+    public let preserveSelectionWhenUnfocused: Bool
     public let isMultiSelected: Bool
     public let isFindMatch: Bool
     public let isActiveFindMatch: Bool
@@ -20,8 +24,10 @@ public struct BlockRowView: View {
     public let onSlashTrigger: (String?) -> Void
     public let onSplit: ([InlineSpan], [InlineSpan]) -> Void
     public let onMergePrevious: () -> Void
-    public let onMoveFocusUp: () -> Void
-    public let onMoveFocusDown: () -> Void
+    public let onMoveFocusUp: (_ preferredX: CGFloat) -> Void
+    public let onMoveFocusDown: (_ preferredX: CGFloat) -> Void
+    public let onMoveFocusLeft: () -> Void
+    public let onMoveFocusRight: () -> Void
     public let onIndentChange: (Int) -> Void
     public let onInsertBelow: () -> Void
     public let onDuplicate: () -> Void
@@ -44,6 +50,10 @@ public struct BlockRowView: View {
         numberedIndex: Int,
         pageURL: URL,
         isFocused: Bool,
+        focusRequestToken: UInt64 = 0,
+        focusCaretTarget: BlockCaretTarget = .end,
+        isSlashMenuActive: Bool = false,
+        preserveSelectionWhenUnfocused: Bool = false,
         isMultiSelected: Bool,
         isFindMatch: Bool = false,
         isActiveFindMatch: Bool = false,
@@ -56,8 +66,10 @@ public struct BlockRowView: View {
         onSlashTrigger: @escaping (String?) -> Void,
         onSplit: @escaping ([InlineSpan], [InlineSpan]) -> Void,
         onMergePrevious: @escaping () -> Void,
-        onMoveFocusUp: @escaping () -> Void,
-        onMoveFocusDown: @escaping () -> Void,
+        onMoveFocusUp: @escaping (CGFloat) -> Void,
+        onMoveFocusDown: @escaping (CGFloat) -> Void,
+        onMoveFocusLeft: @escaping () -> Void = {},
+        onMoveFocusRight: @escaping () -> Void = {},
         onIndentChange: @escaping (Int) -> Void,
         onInsertBelow: @escaping () -> Void,
         onDuplicate: @escaping () -> Void,
@@ -76,6 +88,10 @@ public struct BlockRowView: View {
         self.numberedIndex = numberedIndex
         self.pageURL = pageURL
         self.isFocused = isFocused
+        self.focusRequestToken = focusRequestToken
+        self.focusCaretTarget = focusCaretTarget
+        self.isSlashMenuActive = isSlashMenuActive
+        self.preserveSelectionWhenUnfocused = preserveSelectionWhenUnfocused
         self.isMultiSelected = isMultiSelected
         self.isFindMatch = isFindMatch
         self.isActiveFindMatch = isActiveFindMatch
@@ -90,6 +106,8 @@ public struct BlockRowView: View {
         self.onMergePrevious = onMergePrevious
         self.onMoveFocusUp = onMoveFocusUp
         self.onMoveFocusDown = onMoveFocusDown
+        self.onMoveFocusLeft = onMoveFocusLeft
+        self.onMoveFocusRight = onMoveFocusRight
         self.onIndentChange = onIndentChange
         self.onInsertBelow = onInsertBelow
         self.onDuplicate = onDuplicate
@@ -153,14 +171,19 @@ public struct BlockRowView: View {
             .opacity(hoverModel.isHovered || isMultiSelected ? 1 : 0)
             .padding(.top, topHandleOffset)
 
-            // Block content
-            blockContent
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    let shift = NSEvent.modifierFlags.contains(.shift)
-                    onFocus(shift)
-                }
+            // Block content (for text-editable blocks, BlockNSTextView handles clicks/drags directly)
+            if block.kind.isTextEditable {
+                blockContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                blockContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        let shift = NSEvent.modifierFlags.contains(.shift)
+                        onFocus(shift)
+                    }
+            }
         }
         .padding(.vertical, verticalPadding)
         .padding(.horizontal, 6)
@@ -201,7 +224,7 @@ public struct BlockRowView: View {
         case .heading(1, _): return 6
         case .heading(2, _): return 4
         case .diagram, .codeBlock, .callout: return 6
-        default: return 2
+        default: return 3
         }
     }
 
@@ -221,11 +244,11 @@ public struct BlockRowView: View {
             }
 
         case let .bulletItem(indent, spans):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 Text(indent == 0 ? "•" : (indent == 1 ? "◦" : "▪"))
                     .font(.system(size: indent == 0 ? 15 : 13, weight: .semibold))
                     .foregroundStyle(theme.accentForegroundColor)
-                    .frame(width: 14, alignment: .center)
+                    .frame(width: 14, height: ceil(14 * 1.35), alignment: .center)
                 editableText(spans: spans, fontSize: 14, weight: .regular, placeholder: "List item") { newSpans in
                     onUpdate(.bulletItem(indent: indent, newSpans), "block-\(block.id)")
                 }
@@ -233,11 +256,11 @@ public struct BlockRowView: View {
             .padding(.leading, CGFloat(indent) * 20)
 
         case let .numberedItem(indent, spans):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 Text("\(numberedIndex).")
                     .font(.system(size: 13.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
-                    .frame(minWidth: 18, alignment: .trailing)
+                    .frame(minWidth: 18, minHeight: ceil(14 * 1.35), alignment: .trailing)
                 editableText(spans: spans, fontSize: 14, weight: .regular, placeholder: "List item") { newSpans in
                     onUpdate(.numberedItem(indent: indent, newSpans), "block-\(block.id)")
                 }
@@ -451,46 +474,34 @@ public struct BlockRowView: View {
         strikethroughAll: Bool = false,
         onChange: @escaping ([InlineSpan]) -> Void
     ) -> some View {
-        if isFocused {
-            InlineRichTextView(
-                spans: spans,
-                placeholder: placeholder,
-                fontSize: fontSize,
-                fontWeight: weight,
-                theme: theme,
-                focusOnAppear: true,
-                initialCaretAtEnd: true,
-                onSpansChange: onChange,
-                onSelectionChange: onSelectionChange,
-                onPrefixConvert: onPrefixConvert,
-                onSlashTrigger: onSlashTrigger,
-                onSplitBlock: onSplit,
-                onMergePrevious: onMergePrevious,
-                onMoveFocusUp: onMoveFocusUp,
-                onMoveFocusDown: onMoveFocusDown,
-                onIndentChange: onIndentChange,
-                onUndo: onUndo,
-                onRedo: onRedo
-            )
-        } else {
-            let rendered = PageEditorPrefixHelper.attributedString(
-                from: spans,
-                fontSize: fontSize,
-                weight: weight,
-                theme: theme,
-                strikethroughAll: strikethroughAll
-            )
-            Group {
-                if spans.isEmpty || spans.allSatisfy({ $0.text.isEmpty }) {
-                    Text(placeholder.isEmpty ? " " : placeholder)
-                        .font(.system(size: fontSize, weight: weight == .bold ? .bold : (weight == .semibold ? .semibold : .regular)))
-                        .foregroundStyle(theme.fgSubtleColor)
-                } else {
-                    Text(rendered)
-                        .lineSpacing(fontSize >= 18 ? 3 : 5)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: ceil(fontSize * 1.48), alignment: .leading)
-        }
+        InlineRichTextView(
+            spans: spans,
+            placeholder: placeholder,
+            fontSize: fontSize,
+            fontWeight: weight,
+            strikethroughAll: strikethroughAll,
+            theme: theme,
+            isFocused: isFocused,
+            focusRequestToken: isFocused ? focusRequestToken : 0,
+            focusCaretTarget: focusCaretTarget,
+            isSlashMenuActive: isSlashMenuActive,
+            preserveSelectionWhenUnfocused: preserveSelectionWhenUnfocused,
+            onDidFocus: { onFocus(false) },
+            onShiftClickBlock: { onFocus(true) },
+            onSpansChange: onChange,
+            onSelectionChange: onSelectionChange,
+            onPrefixConvert: onPrefixConvert,
+            onSlashTrigger: onSlashTrigger,
+            onSplitBlock: onSplit,
+            onMergePrevious: onMergePrevious,
+            onMoveFocusUp: onMoveFocusUp,
+            onMoveFocusDown: onMoveFocusDown,
+            onMoveFocusLeft: onMoveFocusLeft,
+            onMoveFocusRight: onMoveFocusRight,
+            onIndentChange: onIndentChange,
+            onUndo: onUndo,
+            onRedo: onRedo
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
