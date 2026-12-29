@@ -3,7 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a native macOS-style VPN AppIcon.icns with a Nordic cobalt-blue gradient squircle and layered shield glyph.
+// Generates a flat matte Material Paper Cut VPN AppIcon.icns with a cobalt squircle,
+// clipped 45-degree cast shadow, two-tone folded paper shield, and solid cobalt keyhole.
 // Usage: swift scripts/generate-icon.swift <output.icns>
 
 guard CommandLine.arguments.count >= 2 else {
@@ -32,30 +33,6 @@ func continuousSquircle(in rect: CGRect, cornerRadius r: CGFloat) -> CGPath {
     p.addCurve(to: CGPoint(x: minX, y: maxY - ext), control1: CGPoint(x: minX + c, y: maxY), control2: CGPoint(x: minX, y: maxY - c))
     p.addLine(to: CGPoint(x: minX, y: minY + ext))
     p.addCurve(to: CGPoint(x: minX + ext, y: minY), control1: CGPoint(x: minX, y: minY + c), control2: CGPoint(x: minX + c, y: minY))
-    p.closeSubpath()
-    return p
-}
-
-func shieldPath(in rect: CGRect) -> CGPath {
-    let p = CGMutablePath()
-    let midX = rect.midX
-    let topY = rect.maxY
-    let shoulderY = rect.minY + rect.height * 0.80
-    let waistY = rect.minY + rect.height * 0.41
-    let bottomY = rect.minY
-
-    p.move(to: CGPoint(x: midX, y: topY))
-    p.addLine(to: CGPoint(x: rect.maxX, y: shoulderY))
-    p.addCurve(
-        to: CGPoint(x: midX, y: bottomY),
-        control1: CGPoint(x: rect.maxX, y: waistY),
-        control2: CGPoint(x: midX + rect.width * 0.24, y: bottomY + rect.height * 0.14)
-    )
-    p.addCurve(
-        to: CGPoint(x: rect.minX, y: shoulderY),
-        control1: CGPoint(x: midX - rect.width * 0.24, y: bottomY + rect.height * 0.14),
-        control2: CGPoint(x: rect.minX, y: waistY)
-    )
     p.closeSubpath()
     return p
 }
@@ -92,141 +69,87 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     let inset = s * 0.095
     let tileRect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let squircle = continuousSquircle(in: tileRect, cornerRadius: tileRect.width * 0.2237)
-    let cs = CGColorSpaceCreateDeviceRGB()
 
-    // Soft macOS icon drop shadow
+    func unit(_ v: CGFloat) -> CGFloat { (v / 88.0) * tileRect.width }
+    func pt(_ sx: CGFloat, _ sy: CGFloat) -> CGPoint {
+        CGPoint(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy - 6.0) / 88.0) * tileRect.height
+        )
+    }
+    func rect(_ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat) -> CGRect {
+        CGRect(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy + sh - 6.0) / 88.0) * tileRect.height,
+            width: unit(sw),
+            height: unit(sh)
+        )
+    }
+
+    // Outer macOS tile drop shadow
     cg.saveGState()
     cg.setShadow(
         offset: CGSize(width: 0, height: -s * 0.015),
         blur: s * 0.03,
-        color: NSColor.black.withAlphaComponent(0.32).cgColor
+        color: NSColor.black.withAlphaComponent(0.28).cgColor
     )
     cg.addPath(squircle)
-    cg.setFillColor(rgba(0x193D5C).cgColor)
+    cg.setFillColor(rgba(0x2B6A9E).cgColor)
     cg.fillPath()
     cg.restoreGState()
 
-    // Clipped squircle body with Nordic cobalt vertical gradient (#3A82B5 -> #193D5C)
+    // Clipped matte interior (zero gloss, zero bevel, zero inner blur)
     cg.saveGState()
     cg.addPath(squircle)
     cg.clip()
 
-    if let grad = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0x3A82B5).cgColor, rgba(0x193D5C).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawLinearGradient(
-            grad,
-            start: CGPoint(x: tileRect.midX, y: tileRect.maxY),
-            end: CGPoint(x: tileRect.midX, y: tileRect.minY),
-            options: []
-        )
-    }
+    cg.setFillColor(rgba(0x2B6A9E).cgColor)
+    cg.fill(tileRect)
 
-    // Subtle top ambient sheen for dimensional macOS finish
-    if let sheen = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0xFFFFFF, alpha: 0.16).cgColor, rgba(0xFFFFFF, alpha: 0.0).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawRadialGradient(
-            sheen,
-            startCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            startRadius: 0,
-            endCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            endRadius: tileRect.width * 0.72,
-            options: []
-        )
-    }
-
-    // Outer translucent shield backing layer for subtle depth
-    let backShieldW = tileRect.width * 0.56
-    let backShieldH = tileRect.height * 0.62
-    let backShieldRect = CGRect(
-        x: tileRect.midX - backShieldW * 0.5,
-        y: tileRect.midY - backShieldH * 0.51,
-        width: backShieldW,
-        height: backShieldH
-    )
-    let backShield = shieldPath(in: backShieldRect)
-    cg.addPath(backShield)
-    cg.setFillColor(rgba(0xFFFFFF, alpha: 0.22).cgColor)
+    // 45-degree flat cast shadow
+    let shadowPath = CGMutablePath()
+    shadowPath.addLines(between: [
+        pt(50, 21), pt(74, 31), pt(106, 63), pt(68, 105), pt(31, 68), pt(27, 54)
+    ])
+    shadowPath.closeSubpath()
+    cg.addPath(shadowPath)
+    cg.setFillColor(rgba(0x1D4B73).cgColor)
     cg.fillPath()
 
-    // Crisp foreground white shield
-    let shieldW = tileRect.width * 0.46
-    let shieldH = tileRect.height * 0.52
-    let shieldRect = CGRect(
-        x: tileRect.midX - shieldW * 0.5,
-        y: tileRect.midY - shieldH * 0.51,
-        width: shieldW,
-        height: shieldH
-    )
-    let shield = shieldPath(in: shieldRect)
-
-    // Soft shadow applied to the transparency layer so the keyhole cutout stays truly transparent
-    cg.saveGState()
-    cg.setShadow(
-        offset: CGSize(width: 0, height: -s * 0.012),
-        blur: s * 0.025,
-        color: rgba(0x0A2236, alpha: 0.40).cgColor
-    )
-    cg.beginTransparencyLayer(auxiliaryInfo: nil)
-    cg.saveGState()
-    cg.addPath(shield)
-    cg.clip()
-
-    if let shieldGrad = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0xFFFFFF).cgColor, rgba(0xE8F5FC).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawLinearGradient(
-            shieldGrad,
-            start: CGPoint(x: shieldRect.midX, y: shieldRect.maxY),
-            end: CGPoint(x: shieldRect.midX, y: shieldRect.minY),
-            options: []
-        )
-    }
-    cg.restoreGState()
-
-    // Punch keyhole cutout cleanly through the shield to reveal the gradient below
-    cg.saveGState()
-    cg.setBlendMode(.clear)
-    let dotR = shieldW * 0.125
-    let dotCenter = CGPoint(x: shieldRect.midX, y: shieldRect.midY + shieldH * 0.07)
-    let dotRect = CGRect(
-        x: dotCenter.x - dotR,
-        y: dotCenter.y - dotR,
-        width: dotR * 2,
-        height: dotR * 2
-    )
-    cg.fillEllipse(in: dotRect)
-
-    let stemW = max(1.0, dotR * 1.05)
-    let stemH = shieldH * 0.21
-    let stemRect = CGRect(
-        x: dotCenter.x - stemW * 0.5,
-        y: dotCenter.y - stemH,
-        width: stemW,
-        height: stemH
-    )
-    let stemPath = CGPath(roundedRect: stemRect, cornerWidth: stemW * 0.45, cornerHeight: stemW * 0.45, transform: nil)
-    cg.addPath(stemPath)
+    // Full shield base (#F5F3EE) so the center fold has zero antialiasing seam
+    let fullShield = CGMutablePath()
+    fullShield.move(to: pt(50, 21))
+    fullShield.addLine(to: pt(74, 31))
+    fullShield.addLine(to: pt(74, 52))
+    fullShield.addCurve(to: pt(50, 80), control1: pt(74, 67), control2: pt(63, 75))
+    fullShield.addCurve(to: pt(26, 52), control1: pt(37, 75), control2: pt(26, 67))
+    fullShield.addLine(to: pt(26, 31))
+    fullShield.closeSubpath()
+    cg.addPath(fullShield)
+    cg.setFillColor(rgba(0xF5F3EE).cgColor)
     cg.fillPath()
-    cg.restoreGState()
-    cg.endTransparencyLayer()
-    cg.restoreGState()
 
-    // Subtle inner bevel highlight along squircle edge
-    let bevelInset = max(0.75, s * 0.008)
-    let innerRect = tileRect.insetBy(dx: bevelInset, dy: bevelInset)
-    let innerSquircle = continuousSquircle(in: innerRect, cornerRadius: innerRect.width * 0.2237)
-    cg.addPath(innerSquircle)
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.26).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.012))
-    cg.strokePath()
+    // Right folded paper half (#D5E5F2)
+    let rightHalf = CGMutablePath()
+    rightHalf.move(to: pt(50, 21))
+    rightHalf.addLine(to: pt(74, 31))
+    rightHalf.addLine(to: pt(74, 52))
+    rightHalf.addCurve(to: pt(50, 80), control1: pt(74, 67), control2: pt(63, 75))
+    rightHalf.closeSubpath()
+    cg.addPath(rightHalf)
+    cg.setFillColor(rgba(0xD5E5F2).cgColor)
+    cg.fillPath()
+
+    // Solid matte cobalt keyhole
+    cg.setFillColor(rgba(0x2B6A9E).cgColor)
+    let dotR = unit(6.2)
+    let dotCenter = pt(50, 47)
+    cg.fillEllipse(in: CGRect(x: dotCenter.x - dotR, y: dotCenter.y - dotR, width: dotR * 2, height: dotR * 2))
+
+    let stemRect = rect(46.5, 49, 7, 13)
+    let stemR = unit(3.2)
+    cg.addPath(CGPath(roundedRect: stemRect, cornerWidth: stemR, cornerHeight: stemR, transform: nil))
+    cg.fillPath()
 
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()

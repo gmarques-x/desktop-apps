@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a native macOS-style Core AppIcon.icns with a slate-indigo gradient squircle
-// and a crisp white 2x2 window-layout & command-center geometric emblem.
+// Generates a flat matte Material Paper Cut Core AppIcon.icns with a slate squircle,
+// clipped 45-degree cast shadow, and a crisp 2x2 modular paper grid with terracotta accent.
 // Usage: swift scripts/generate-icon.swift <output.icns>
 
 guard CommandLine.arguments.count >= 2 else {
@@ -69,134 +69,66 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     let inset = s * 0.095
     let tileRect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let squircle = continuousSquircle(in: tileRect, cornerRadius: tileRect.width * 0.2237)
-    let cs = CGColorSpaceCreateDeviceRGB()
 
-    // Soft macOS icon drop shadow
+    func unit(_ v: CGFloat) -> CGFloat { (v / 88.0) * tileRect.width }
+    func pt(_ sx: CGFloat, _ sy: CGFloat) -> CGPoint {
+        CGPoint(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy - 6.0) / 88.0) * tileRect.height
+        )
+    }
+    func rect(_ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat) -> CGRect {
+        CGRect(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy + sh - 6.0) / 88.0) * tileRect.height,
+            width: unit(sw),
+            height: unit(sh)
+        )
+    }
+
+    // Outer macOS tile drop shadow
     cg.saveGState()
     cg.setShadow(
         offset: CGSize(width: 0, height: -s * 0.015),
         blur: s * 0.03,
-        color: NSColor.black.withAlphaComponent(0.32).cgColor
+        color: NSColor.black.withAlphaComponent(0.28).cgColor
     )
     cg.addPath(squircle)
-    cg.setFillColor(rgba(0x1E2634).cgColor)
+    cg.setFillColor(rgba(0x36414D).cgColor)
     cg.fillPath()
     cg.restoreGState()
 
-    // Clipped squircle body with macOS slate-indigo vertical gradient (#3B4C66 -> #1E2634)
+    // Clipped matte interior (zero gloss, zero bevel, zero inner blur)
     cg.saveGState()
     cg.addPath(squircle)
     cg.clip()
 
-    if let grad = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0x3B4C66).cgColor, rgba(0x1E2634).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawLinearGradient(
-            grad,
-            start: CGPoint(x: tileRect.midX, y: tileRect.maxY),
-            end: CGPoint(x: tileRect.midX, y: tileRect.minY),
-            options: []
-        )
-    }
+    cg.setFillColor(rgba(0x36414D).cgColor)
+    cg.fill(tileRect)
 
-    // Subtle top ambient sheen for dimensional macOS finish
-    if let sheen = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0xFFFFFF, alpha: 0.14).cgColor, rgba(0xFFFFFF, alpha: 0.0).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawRadialGradient(
-            sheen,
-            startCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            startRadius: 0,
-            endCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            endRadius: tileRect.width * 0.72,
-            options: []
-        )
-    }
-
-    // Translucent outer command-center housing framing the 2x2 window layout grid
-    let frameSize = tileRect.width * 0.58
-    let frameRect = CGRect(
-        x: tileRect.midX - frameSize * 0.5,
-        y: tileRect.midY - frameSize * 0.5,
-        width: frameSize,
-        height: frameSize
-    )
-    let framePath = continuousSquircle(in: frameRect, cornerRadius: frameSize * 0.21)
-    cg.addPath(framePath)
-    cg.setFillColor(rgba(0xFFFFFF, alpha: 0.12).cgColor)
+    // 45-degree flat cast shadow
+    let shadowPath = CGMutablePath()
+    shadowPath.addLines(between: [
+        pt(27, 73), pt(73, 27), pt(104, 58), pt(58, 104)
+    ])
+    shadowPath.closeSubpath()
+    cg.addPath(shadowPath)
+    cg.setFillColor(rgba(0x252E37).cgColor)
     cg.fillPath()
 
-    cg.addPath(framePath)
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.24).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.011))
-    cg.strokePath()
-
-    // Crisp white 2x2 window-layout & command-center geometric emblem
-    let cellSize = tileRect.width * 0.195
-    let cellGap = tileRect.width * 0.06
-    let gridSpan = cellSize * 2.0 + cellGap
-    let gridOriginX = tileRect.midX - gridSpan * 0.5
-    let gridOriginY = tileRect.midY - gridSpan * 0.5
-    let cellRadius = cellSize * 0.22
-
-    for row in 0..<2 {
-        for col in 0..<2 {
-            let cellRect = CGRect(
-                x: gridOriginX + CGFloat(col) * (cellSize + cellGap),
-                y: gridOriginY + CGFloat(row) * (cellSize + cellGap),
-                width: cellSize,
-                height: cellSize
-            )
-            let cellPath = continuousSquircle(in: cellRect, cornerRadius: cellRadius)
-            let isTopLeft = (row == 1 && col == 0)
-
-            // Soft drop shadow beneath each pane
-            cg.saveGState()
-            cg.setShadow(
-                offset: CGSize(width: 0, height: -s * 0.010),
-                blur: s * 0.022,
-                color: rgba(0x0E1520, alpha: 0.42).cgColor
-            )
-            cg.addPath(cellPath)
-            cg.setFillColor(rgba(0xFFFFFF).cgColor)
-            cg.fillPath()
-            cg.restoreGState()
-
-            // Crisp white gradient fill (top-left primary pane bright white, companion panes soft frost)
-            cg.saveGState()
-            cg.addPath(cellPath)
-            cg.clip()
-
-            let topColor = isTopLeft ? rgba(0xFFFFFF) : rgba(0xF6F8FC, alpha: 0.94)
-            let bottomColor = isTopLeft ? rgba(0xE8EEF7) : rgba(0xDCE4F0, alpha: 0.90)
-            if let cellGrad = CGGradient(
-                colorsSpace: cs,
-                colors: [topColor.cgColor, bottomColor.cgColor] as CFArray,
-                locations: [0.0, 1.0]
-            ) {
-                cg.drawLinearGradient(
-                    cellGrad,
-                    start: CGPoint(x: cellRect.midX, y: cellRect.maxY),
-                    end: CGPoint(x: cellRect.midX, y: cellRect.minY),
-                    options: []
-                )
-            }
-            cg.restoreGState()
-        }
+    // 2x2 modular paper tiles
+    let tileR = unit(4.5)
+    let cells: [(CGRect, UInt32)] = [
+        (rect(25, 25, 22, 22), 0xE07A5F),
+        (rect(53, 25, 22, 22), 0xF4F1EA),
+        (rect(25, 53, 22, 22), 0xF4F1EA),
+        (rect(53, 53, 22, 22), 0xDDD7CB)
+    ]
+    for (cellRect, color) in cells {
+        cg.addPath(CGPath(roundedRect: cellRect, cornerWidth: tileR, cornerHeight: tileR, transform: nil))
+        cg.setFillColor(rgba(color).cgColor)
+        cg.fillPath()
     }
-
-    // Subtle inner bevel highlight along squircle edge
-    let bevelInset = max(0.75, s * 0.008)
-    let innerRect = tileRect.insetBy(dx: bevelInset, dy: bevelInset)
-    let innerSquircle = continuousSquircle(in: innerRect, cornerRadius: innerRect.width * 0.2237)
-    cg.addPath(innerSquircle)
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.24).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.012))
-    cg.strokePath()
 
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()
