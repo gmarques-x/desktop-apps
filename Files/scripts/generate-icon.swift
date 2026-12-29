@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a native macOS-style Files AppIcon.icns with an emerald-teal squircle,
-// layered white folder silhouette, and subtle 2x2 split-pane grid cutout.
+// Generates a flat matte Material Paper Cut Files AppIcon.icns with a pine squircle,
+// clipped 45-degree cast shadow, layered matte folder paper, and 2x2 split-pane inlay.
 // Usage: swift scripts/generate-icon.swift <output.icns>
 
 guard CommandLine.arguments.count >= 2 else {
@@ -33,30 +33,6 @@ func continuousSquircle(in rect: CGRect, cornerRadius r: CGFloat) -> CGPath {
     p.addCurve(to: CGPoint(x: minX, y: maxY - ext), control1: CGPoint(x: minX + c, y: maxY), control2: CGPoint(x: minX, y: maxY - c))
     p.addLine(to: CGPoint(x: minX, y: minY + ext))
     p.addCurve(to: CGPoint(x: minX + ext, y: minY), control1: CGPoint(x: minX, y: minY + c), control2: CGPoint(x: minX + c, y: minY))
-    p.closeSubpath()
-    return p
-}
-
-func folderPath(in rect: CGRect, tabHeight: CGFloat, cornerRadius: CGFloat) -> CGPath {
-    let minX = rect.minX, maxX = rect.maxX
-    let minY = rect.minY, maxY = rect.maxY
-    let tabEndX = minX + rect.width * 0.36
-    let slopeEndX = minX + rect.width * 0.45
-    let bodyTopY = maxY - tabHeight
-    let r = min(cornerRadius, rect.height * 0.14)
-
-    let p = CGMutablePath()
-    p.move(to: CGPoint(x: minX + r, y: minY))
-    p.addLine(to: CGPoint(x: maxX - r, y: minY))
-    p.addQuadCurve(to: CGPoint(x: maxX, y: minY + r), control: CGPoint(x: maxX, y: minY))
-    p.addLine(to: CGPoint(x: maxX, y: bodyTopY - r))
-    p.addQuadCurve(to: CGPoint(x: maxX - r, y: bodyTopY), control: CGPoint(x: maxX, y: bodyTopY))
-    p.addLine(to: CGPoint(x: slopeEndX, y: bodyTopY))
-    p.addLine(to: CGPoint(x: tabEndX, y: maxY))
-    p.addLine(to: CGPoint(x: minX + r, y: maxY))
-    p.addQuadCurve(to: CGPoint(x: minX, y: maxY - r), control: CGPoint(x: minX, y: maxY))
-    p.addLine(to: CGPoint(x: minX, y: minY + r))
-    p.addQuadCurve(to: CGPoint(x: minX + r, y: minY), control: CGPoint(x: minX, y: minY))
     p.closeSubpath()
     return p
 }
@@ -93,141 +69,98 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     let inset = s * 0.095
     let tileRect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let squircle = continuousSquircle(in: tileRect, cornerRadius: tileRect.width * 0.2237)
-    let cs = CGColorSpaceCreateDeviceRGB()
 
-    // Drop shadow
+    func unit(_ v: CGFloat) -> CGFloat { (v / 88.0) * tileRect.width }
+    func pt(_ sx: CGFloat, _ sy: CGFloat) -> CGPoint {
+        CGPoint(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy - 6.0) / 88.0) * tileRect.height
+        )
+    }
+    func rect(_ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat) -> CGRect {
+        CGRect(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy + sh - 6.0) / 88.0) * tileRect.height,
+            width: unit(sw),
+            height: unit(sh)
+        )
+    }
+
+    // Outer macOS tile drop shadow
     cg.saveGState()
     cg.setShadow(
         offset: CGSize(width: 0, height: -s * 0.015),
         blur: s * 0.03,
-        color: NSColor.black.withAlphaComponent(0.32).cgColor
+        color: NSColor.black.withAlphaComponent(0.28).cgColor
     )
     cg.addPath(squircle)
-    cg.setFillColor(rgba(0x1E5F53).cgColor)
+    cg.setFillColor(rgba(0x367A68).cgColor)
     cg.fillPath()
     cg.restoreGState()
 
-    // Squircle gradient body (Everforest-inspired emerald -> deep pine teal)
+    // Clipped matte interior (zero gloss, zero bevel, zero inner blur)
     cg.saveGState()
     cg.addPath(squircle)
     cg.clip()
 
-    if let grad = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0x6BA88E).cgColor, rgba(0x214C46).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawLinearGradient(
-            grad,
-            start: CGPoint(x: tileRect.midX, y: tileRect.maxY),
-            end: CGPoint(x: tileRect.midX, y: tileRect.minY),
-            options: []
-        )
-    }
+    cg.setFillColor(rgba(0x367A68).cgColor)
+    cg.fill(tileRect)
 
-    // Soft top radial sheen
-    if let sheen = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0xFFFFFF, alpha: 0.18).cgColor, rgba(0xFFFFFF, alpha: 0.0).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawRadialGradient(
-            sheen,
-            startCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            startRadius: 0,
-            endCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08),
-            endRadius: tileRect.width * 0.72,
-            options: []
-        )
-    }
-
-    // Back translucent folder tab layer
-    let folderW = tileRect.width * 0.62
-    let folderH = tileRect.height * 0.48
-    let backRect = CGRect(
-        x: tileRect.midX - folderW * 0.5,
-        y: tileRect.midY - folderH * 0.46,
-        width: folderW,
-        height: folderH
-    )
-    cg.addPath(folderPath(in: backRect, tabHeight: folderH * 0.18, cornerRadius: s * 0.04))
-    cg.setFillColor(rgba(0xFFFFFF, alpha: 0.30).cgColor)
+    // 45-degree flat cast shadow
+    let shadowPath = CGMutablePath()
+    shadowPath.addLines(between: [
+        pt(23, 74), pt(78, 36), pt(108, 66), pt(53, 104)
+    ])
+    shadowPath.closeSubpath()
+    cg.addPath(shadowPath)
+    cg.setFillColor(rgba(0x24574A).cgColor)
     cg.fillPath()
 
-    // Foreground crisp folder card with subtle 2x2 split-pane grid cutout
-    let frontH = folderH * 0.80
-    let frontRect = CGRect(
-        x: backRect.minX,
-        y: backRect.minY - folderH * 0.04,
-        width: folderW,
-        height: frontH
-    )
-    let frontCard = CGPath(
-        roundedRect: frontRect,
-        cornerWidth: s * 0.04,
-        cornerHeight: s * 0.04,
-        transform: nil
-    )
+    // Back folder tab layer (#9CC9B7)
+    let tabPath = CGMutablePath()
+    tabPath.move(to: pt(22, 33))
+    tabPath.addCurve(to: pt(28, 27), control1: pt(22, 29.5), control2: pt(24.5, 27))
+    tabPath.addLine(to: pt(43, 27))
+    tabPath.addLine(to: pt(49, 34))
+    tabPath.addLine(to: pt(74, 34))
+    tabPath.addCurve(to: pt(79, 39), control1: pt(77, 34), control2: pt(79, 36.2))
+    tabPath.addLine(to: pt(79, 44))
+    tabPath.addLine(to: pt(22, 44))
+    tabPath.closeSubpath()
+    cg.addPath(tabPath)
+    cg.setFillColor(rgba(0x9CC9B7).cgColor)
+    cg.fillPath()
 
-    // Apply shadow on the transparency layer so the 2x2 grid cutout reveals the emerald gradient cleanly
-    cg.saveGState()
-    cg.setShadow(
-        offset: CGSize(width: 0, height: -s * 0.012),
-        blur: s * 0.025,
-        color: rgba(0x0E2B27, alpha: 0.35).cgColor
-    )
-    cg.beginTransparencyLayer(auxiliaryInfo: nil)
-    cg.saveGState()
-    cg.addPath(frontCard)
-    cg.clip()
-    if let cardGrad = CGGradient(
-        colorsSpace: cs,
-        colors: [rgba(0xFFFFFF).cgColor, rgba(0xE8F3EF).cgColor] as CFArray,
-        locations: [0.0, 1.0]
-    ) {
-        cg.drawLinearGradient(
-            cardGrad,
-            start: CGPoint(x: frontRect.midX, y: frontRect.maxY),
-            end: CGPoint(x: frontRect.midX, y: frontRect.minY),
-            options: []
-        )
+    // Front flat paper flap (#F5F3EE)
+    let frontRect = rect(21, 38, 58, 37)
+    let frontR = unit(5)
+    cg.addPath(CGPath(roundedRect: frontRect, cornerWidth: frontR, cornerHeight: frontR, transform: nil))
+    cg.setFillColor(rgba(0xF5F3EE).cgColor)
+    cg.fillPath()
+
+    // Inlaid 2x2 split-pane blocks (wider gap at <=32px so all four panes stay crisp)
+    let paneR = unit(2)
+    let panes: [(CGRect, UInt32)]
+    if size >= 64 {
+        panes = [
+            (rect(29, 45, 19, 10), 0x367A68),
+            (rect(52, 45, 19, 10), 0x63A38F),
+            (rect(29, 58, 19, 10), 0x63A38F),
+            (rect(52, 58, 19, 10), 0x367A68)
+        ]
+    } else {
+        panes = [
+            (rect(28, 44, 19, 10), 0x367A68),
+            (rect(53, 44, 19, 10), 0x63A38F),
+            (rect(28, 59, 19, 10), 0x63A38F),
+            (rect(53, 59, 19, 10), 0x367A68)
+        ]
     }
-    cg.restoreGState()
-
-    // Punch crisp 2x2 quad-pane grid cutout inside the folder
-    cg.saveGState()
-    cg.setBlendMode(.clear)
-    let gridPadX = frontRect.width * 0.14
-    let gridPadY = frontRect.height * 0.18
-    let gap = max(0.8, s * 0.026)
-    let cellW = (frontRect.width - 2 * gridPadX - gap) / 2.0
-    let cellH = (frontRect.height - 2 * gridPadY - gap) / 2.0
-    let cellR = max(0.6, s * 0.018)
-
-    for row in 0..<2 {
-        for col in 0..<2 {
-            let cellRect = CGRect(
-                x: frontRect.minX + gridPadX + CGFloat(col) * (cellW + gap),
-                y: frontRect.minY + gridPadY + CGFloat(row) * (cellH + gap),
-                width: cellW,
-                height: cellH
-            )
-            cg.addPath(CGPath(roundedRect: cellRect, cornerWidth: cellR, cornerHeight: cellR, transform: nil))
-            cg.fillPath()
-        }
+    for (paneRect, color) in panes {
+        cg.addPath(CGPath(roundedRect: paneRect, cornerWidth: paneR, cornerHeight: paneR, transform: nil))
+        cg.setFillColor(rgba(color).cgColor)
+        cg.fillPath()
     }
-    cg.restoreGState()
-    cg.endTransparencyLayer()
-    cg.restoreGState()
-
-    // Subtle inner bevel along squircle edge
-    let bevelInset = max(0.75, s * 0.008)
-    let innerRect = tileRect.insetBy(dx: bevelInset, dy: bevelInset)
-    let innerSquircle = continuousSquircle(in: innerRect, cornerRadius: innerRect.width * 0.2237)
-    cg.addPath(innerSquircle)
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.26).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.012))
-    cg.strokePath()
 
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()

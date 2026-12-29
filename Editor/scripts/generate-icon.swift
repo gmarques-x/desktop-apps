@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a native macOS-style Editor AppIcon.icns with a deep plum-aubergine squircle,
-// crisp off-white document card, subtle gutter, and bold syntax highlight lines.
+// Generates a flat matte Material Paper Cut Editor AppIcon.icns with a plum squircle,
+// clipped 45-degree cast shadow, dog-eared paper sheet, subtle gutter, and flat syntax bars.
 // Usage: swift scripts/generate-icon.swift <output.icns>
 
 guard CommandLine.arguments.count >= 2 else {
@@ -61,86 +61,111 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     let inset = s * 0.095
     let tileRect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let squircle = continuousSquircle(in: tileRect, cornerRadius: tileRect.width * 0.2237)
-    let cs = CGColorSpaceCreateDeviceRGB()
 
+    func unit(_ v: CGFloat) -> CGFloat { (v / 88.0) * tileRect.width }
+    func pt(_ sx: CGFloat, _ sy: CGFloat) -> CGPoint {
+        CGPoint(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy - 6.0) / 88.0) * tileRect.height
+        )
+    }
+    func rect(_ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat) -> CGRect {
+        CGRect(
+            x: tileRect.minX + ((sx - 6.0) / 88.0) * tileRect.width,
+            y: tileRect.maxY - ((sy + sh - 6.0) / 88.0) * tileRect.height,
+            width: unit(sw),
+            height: unit(sh)
+        )
+    }
+
+    // Outer macOS tile drop shadow
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -s * 0.015), blur: s * 0.03, color: NSColor.black.withAlphaComponent(0.32).cgColor)
+    cg.setShadow(
+        offset: CGSize(width: 0, height: -s * 0.015),
+        blur: s * 0.03,
+        color: NSColor.black.withAlphaComponent(0.28).cgColor
+    )
     cg.addPath(squircle)
-    cg.setFillColor(rgba(0x2C2136).cgColor)
+    cg.setFillColor(rgba(0x6C4C7D).cgColor)
     cg.fillPath()
     cg.restoreGState()
 
+    // Clipped matte interior (zero gloss, zero bevel, zero inner blur)
     cg.saveGState()
     cg.addPath(squircle)
     cg.clip()
 
-    if let grad = CGGradient(colorsSpace: cs, colors: [rgba(0x7C5C84).cgColor, rgba(0x2C2136).cgColor] as CFArray, locations: [0.0, 1.0]) {
-        cg.drawLinearGradient(grad, start: CGPoint(x: tileRect.midX, y: tileRect.maxY), end: CGPoint(x: tileRect.midX, y: tileRect.minY), options: [])
-    }
+    cg.setFillColor(rgba(0x6C4C7D).cgColor)
+    cg.fill(tileRect)
 
-    if let sheen = CGGradient(colorsSpace: cs, colors: [rgba(0xF6EAFA, alpha: 0.16).cgColor, rgba(0xFFFFFF, alpha: 0.0).cgColor] as CFArray, locations: [0.0, 1.0]) {
-        cg.drawRadialGradient(sheen, startCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08), startRadius: 0, endCenter: CGPoint(x: tileRect.midX, y: tileRect.maxY - tileRect.height * 0.08), endRadius: tileRect.width * 0.72, options: [])
-    }
-
-    // Crisp off-white editor sheet
-    let sheetW = tileRect.width * 0.62
-    let sheetH = tileRect.height * 0.66
-    let sheetRect = CGRect(x: tileRect.midX - sheetW * 0.5, y: tileRect.midY - sheetH * 0.5, width: sheetW, height: sheetH)
-    let sheetPath = CGPath(roundedRect: sheetRect, cornerWidth: s * 0.055, cornerHeight: s * 0.055, transform: nil)
-
-    cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -s * 0.012), blur: s * 0.025, color: rgba(0x140D1A, alpha: 0.40).cgColor)
-    cg.addPath(sheetPath)
-    cg.setFillColor(rgba(0xFAF8FB).cgColor)
+    // 45-degree flat cast shadow
+    let shadowPath = CGMutablePath()
+    shadowPath.addLines(between: [
+        pt(26, 77), pt(60, 22), pt(105, 67), pt(56, 107)
+    ])
+    shadowPath.closeSubpath()
+    cg.addPath(shadowPath)
+    cg.setFillColor(rgba(0x4D335B).cgColor)
     cg.fillPath()
-    cg.restoreGState()
 
+    // Dog-eared matte paper document (#F5F3EE)
+    let docPath = CGMutablePath()
+    docPath.move(to: pt(29, 22))
+    docPath.addLine(to: pt(60, 22))
+    docPath.addLine(to: pt(75, 37))
+    docPath.addLine(to: pt(75, 74))
+    docPath.addQuadCurve(to: pt(71, 78), control: pt(75, 78))
+    docPath.addLine(to: pt(29, 78))
+    docPath.addQuadCurve(to: pt(25, 74), control: pt(25, 78))
+    docPath.addLine(to: pt(25, 26))
+    docPath.addQuadCurve(to: pt(29, 22), control: pt(25, 22))
+    docPath.closeSubpath()
+
+    cg.addPath(docPath)
+    cg.setFillColor(rgba(0xF5F3EE).cgColor)
+    cg.fillPath()
+
+    // Interior sheet details clipped to document silhouette
     cg.saveGState()
-    cg.addPath(sheetPath)
+    cg.addPath(docPath)
     cg.clip()
 
-    // Subtle left gutter
-    let gutterW = sheetW * 0.22
-    cg.setFillColor(rgba(0xECE6F0).cgColor)
-    cg.fill(CGRect(x: sheetRect.minX, y: sheetRect.minY, width: gutterW, height: sheetH))
+    // Left gutter strip
+    cg.setFillColor(rgba(0xE3DAE8).cgColor)
+    cg.fill(rect(25, 22, 11, 56))
 
-    // Code lines & gutter bars (3 bold bars at <=32px so small icon sizes never collide vertically)
-    let barSpecs: [(yFrac: CGFloat, wFrac: CGFloat, color: UInt32)] = size >= 64
-        ? [
-            (0.76, 0.42, 0x8F5AA2),
-            (0.60, 0.56, 0x4E8E6E),
-            (0.44, 0.36, 0x4A88A8),
-            (0.28, 0.50, 0xC87D4B),
-            (0.12, 0.30, 0x7A8894)
+    // Dog-ear folded corner triangle
+    let foldPath = CGMutablePath()
+    foldPath.addLines(between: [pt(60, 22), pt(75, 37), pt(60, 37)])
+    foldPath.closeSubpath()
+    cg.addPath(foldPath)
+    cg.setFillColor(rgba(0xC9B9D4).cgColor)
+    cg.fillPath()
+
+    // Flat syntax bars (3 bold bars at <=32px to prevent vertical bleed)
+    let bars: [(y: CGFloat, w: CGFloat, h: CGFloat, color: UInt32)]
+    if size >= 64 {
+        bars = [
+            (34, 15, 5, 0x8C5CA3),
+            (44, 26, 5, 0x3E8E72),
+            (54, 20, 5, 0x3B80A6),
+            (64, 24, 5, 0xD47F4A)
         ]
-        : [
-            (0.68, 0.46, 0x8F5AA2),
-            (0.44, 0.56, 0x4E8E6E),
-            (0.20, 0.42, 0xC87D4B)
+    } else {
+        bars = [
+            (35, 16, 7, 0x8C5CA3),
+            (49, 26, 7, 0x3E8E72),
+            (63, 22, 7, 0xD47F4A)
         ]
-    let barH = size >= 64 ? max(1.5, sheetH * 0.075) : max(1.0, sheetH * 0.115)
-    for spec in barSpecs {
-        let y = sheetRect.minY + sheetH * spec.yFrac
-        // Gutter line number tick
-        let tickW = gutterW * 0.42
-        cg.setFillColor(rgba(0x8D99A4).cgColor)
-        cg.addPath(CGPath(roundedRect: CGRect(x: sheetRect.minX + (gutterW - tickW) * 0.5, y: y, width: tickW, height: barH), cornerWidth: barH * 0.45, cornerHeight: barH * 0.45, transform: nil))
-        cg.fillPath()
-        // Colored syntax bar
-        let codeX = sheetRect.minX + gutterW + sheetW * 0.09
-        let codeW = sheetW * spec.wFrac
-        cg.setFillColor(rgba(spec.color).cgColor)
-        cg.addPath(CGPath(roundedRect: CGRect(x: codeX, y: y, width: codeW, height: barH), cornerWidth: barH * 0.45, cornerHeight: barH * 0.45, transform: nil))
+    }
+    for bar in bars {
+        let barRect = rect(41, bar.y, bar.w, bar.h)
+        let barR = barRect.height * 0.4
+        cg.addPath(CGPath(roundedRect: barRect, cornerWidth: barR, cornerHeight: barR, transform: nil))
+        cg.setFillColor(rgba(bar.color).cgColor)
         cg.fillPath()
     }
     cg.restoreGState()
-
-    let bevelInset = max(0.75, s * 0.008)
-    let innerRect = tileRect.insetBy(dx: bevelInset, dy: bevelInset)
-    cg.addPath(continuousSquircle(in: innerRect, cornerRadius: innerRect.width * 0.2237))
-    cg.setStrokeColor(rgba(0xFFFFFF, alpha: 0.26).cgColor)
-    cg.setLineWidth(max(1.0, s * 0.012))
-    cg.strokePath()
 
     cg.restoreGState()
     NSGraphicsContext.restoreGraphicsState()
