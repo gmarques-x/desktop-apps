@@ -2,14 +2,11 @@ import CommandCenterCore
 import Darwin
 import SwiftUI
 
-@MainActor
-private final class CoreStripHoverModel: ObservableObject {
-    @Published var hoveredCoreIndex: Int? = nil
-}
-
 public struct OverviewView: View {
     @Bindable var store: CommandCenterStore
     let theme: DotfilesThemePalette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(store: CommandCenterStore, theme: DotfilesThemePalette) {
         self.store = store
@@ -18,723 +15,794 @@ public struct OverviewView: View {
 
     public var body: some View {
         GeometryReader { geo in
-            let isCompact = geo.size.width < 920
+            let isWideTiles = geo.size.width >= 760
+            let isNarrowForDrawer = geo.size.width < 980
+            let showHistoricalInspector = store.selectedHistoricalProcess != nil && store.isReviewingHistory
 
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: CCDesign.sectionSpacing) {
-                    kpiGrid
-                    chartsGrid(isCompact: isCompact)
-                    bottomPanelsGrid(isCompact: isCompact)
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    mainOverviewScroll(isWideTiles: isWideTiles)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(theme.bgColor)
+
+                    if showHistoricalInspector && !isNarrowForDrawer,
+                       let record = store.selectedHistoricalProcess,
+                       let sample = store.selectedHistoricalSampleForInspector {
+                        HistoricalProcessInspectorView(
+                            record: record,
+                            sample: sample,
+                            sparklineValues: store.overviewProcessSparkline(forPID: record.pid),
+                            relatedLogCount: store.relatedLogs(around: sample.timestamp, processName: record.name).count,
+                            theme: theme,
+                            onSelectSnapshotRecord: { other in
+                                store.inspectHistoricalProcess(other, from: sample)
+                            },
+                            onViewLogsAround: {
+                                store.viewLogsAround(timestamp: sample.timestamp, processName: record.name)
+                            },
+                            onReturnToLive: { store.returnToLive() },
+                            onClose: { store.closeHistoricalProcessInspector() }
+                        )
+                    }
                 }
-                .padding(CCDesign.pagePadding)
+
+                if showHistoricalInspector && isNarrowForDrawer,
+                   let record = store.selectedHistoricalProcess,
+                   let sample = store.selectedHistoricalSampleForInspector {
+                    theme.adaptiveScrimColor(
+                        darkOpacity: reduceTransparency ? 0.45 : 0.28,
+                        lightOpacity: reduceTransparency ? 0.28 : 0.14
+                    )
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        store.closeHistoricalProcessInspector()
+                    }
+
+                    HistoricalProcessInspectorView(
+                        record: record,
+                        sample: sample,
+                        sparklineValues: store.overviewProcessSparkline(forPID: record.pid),
+                        relatedLogCount: store.relatedLogs(around: sample.timestamp, processName: record.name).count,
+                        theme: theme,
+                        onSelectSnapshotRecord: { other in
+                            store.inspectHistoricalProcess(other, from: sample)
+                        },
+                        onViewLogsAround: {
+                            store.viewLogsAround(timestamp: sample.timestamp, processName: record.name)
+                        },
+                        onReturnToLive: { store.returnToLive() },
+                        onClose: { store.closeHistoricalProcessInspector() }
+                    )
+                    .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.30, lightOpacity: 0.14), radius: 14, x: -4)
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                }
             }
-            .background(theme.bgColor)
+            .animation(
+                DotfilesMotion.animation(.easeOut(duration: 0.16), reduceMotion: reduceMotion),
+                value: showHistoricalInspector
+            )
         }
     }
 
-    // MARK: - Responsive Adaptive KPI Summary Cards
+    // MARK: - Main Vertical Flow
 
-    private var kpiGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 170, maximum: 260), spacing: 10, alignment: .top)],
-            spacing: 10
-        ) {
-            cpuCard
-            memoryCard
-            gpuThermalCard
-            networkCard
-            diskCard
+    private func mainOverviewScroll(isWideTiles: Bool) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let historicalSample = store.selectedHistorySample {
+                    historicalReviewBanner(sample: historicalSample)
+                        .padding(.horizontal, CCDesign.pagePadding)
+                        .padding(.top, 12)
+                }
+
+                // 1. Five Selectable Resource Tiles
+                resourceTilesStrip(isWide: isWideTiles)
+                    .padding(.horizontal, CCDesign.pagePadding)
+                    .padding(.top, store.isReviewingHistory ? 10 : 14)
+                    .padding(.bottom, 14)
+
+                DotfilesDivider(theme: theme)
+
+                // 2. Wide Clean Area History Chart
+                timelineChartSection
+                    .padding(.horizontal, CCDesign.pagePadding)
+                    .padding(.vertical, 14)
+
+                DotfilesDivider(theme: theme)
+
+                // 3. Compact Ranked Top Processes Table
+                topProcessesSection
+                    .padding(.top, 12)
+
+                DotfilesDivider(theme: theme, subtle: true)
+
+                // 4. Quiet Footer Strip (Related Logs / Recent Issues)
+                quietLogsFooterStrip
+                    .padding(.horizontal, CCDesign.pagePadding)
+                    .padding(.vertical, 11)
+            }
         }
-        .frame(maxWidth: .infinity)
     }
 
-    private var cpuCard: some View {
-        OverviewCPUCard(
-            cpu: store.telemetry.cpu,
-            hardware: store.hardware,
+    // MARK: - Historical Review Banner
+
+    private func historicalReviewBanner(sample: TelemetryHistorySample) -> some View {
+        let clock = Self.clockString(sample.timestamp)
+        let ageStr = Self.relativeAgeString(from: sample.timestamp, to: store.historyStore.latestSample?.timestamp ?? Date())
+        let logCount = store.relatedLogs(around: sample.timestamp).count
+
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(theme.cpuCopperStrokeColor)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+
+            Text("Reviewing \(clock)")
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(theme.fgOnBg1Color)
+
+            if !ageStr.isEmpty {
+                Text("(\(ageStr) ago · read-only snapshot)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.fgMutedColor)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                store.viewLogsAround(timestamp: sample.timestamp)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.magnifyingglass")
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text("Captured logs (±15s): \(logCount)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                }
+                .foregroundStyle(theme.fgOnBg1Color)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
+                        .fill(theme.bg1Color)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
+                        .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                )
+            }
+            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: CCDesign.controlRadius))
+            .help("Open captured logs within ±15 seconds of \(clock)")
+
+            Button {
+                store.returnToLive()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("Return to Live")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(theme.cpuCopperForegroundColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
+                        .fill(theme.cpuCopperStrokeColor.opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
+                        .strokeBorder(theme.cpuCopperStrokeColor.opacity(0.50), lineWidth: 1)
+                )
+            }
+            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: CCDesign.controlRadius))
+            .help("Return to live telemetry (Esc)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                .fill(theme.bg1Color.opacity(theme.isDark ? 0.72 : 0.85))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                .strokeBorder(theme.cpuCopperStrokeColor.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    // MARK: - 5 Selectable Resource Tiles
+
+    @ViewBuilder
+    private func resourceTilesStrip(isWide: Bool) -> some View {
+        let snap = store.displayedTelemetry
+
+        if isWide {
+            HStack(spacing: 8) {
+                ForEach(OverviewResourceMetric.allCases) { metric in
+                    resourceTile(for: metric, snap: snap)
+                }
+            }
+        } else {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 8)],
+                spacing: 8
+            ) {
+                ForEach(OverviewResourceMetric.allCases) { metric in
+                    resourceTile(for: metric, snap: snap)
+                }
+            }
+        }
+    }
+
+    private func resourceTile(for metric: OverviewResourceMetric, snap: SystemTelemetrySnapshot) -> some View {
+        let strokeColor = theme.resourceStrokeColor(for: metric)
+        let fgAccent = theme.resourceForegroundColor(for: metric)
+        let sparkValues = store.overviewMetricSparkline(for: metric)
+        let isSelected = store.selectedOverviewMetric == metric
+
+        let valueText: String
+        let unitText: String
+        let subtitle: String
+        let fixedMax: Double?
+
+        switch metric {
+        case .cpu:
+            valueText = String(format: "%.1f", snap.cpu.totalPercent)
+            unitText = "%"
+            subtitle = String(format: "Usr %.0f%% · Sys %.0f%%", snap.cpu.userPercent, snap.cpu.systemPercent)
+            fixedMax = 100
+        case .memory:
+            valueText = String(format: "%.1f", snap.memory.usedGB)
+            unitText = String(format: "/ %.0f GB", snap.memory.totalGB)
+            subtitle = String(format: "%.0f%% · %@", snap.memory.usedPercent, snap.memory.pressureLevel.rawValue)
+            fixedMax = 100
+        case .gpu:
+            if let gpu = snap.thermal.gpuPercent {
+                valueText = String(format: "%.0f", gpu)
+                unitText = "%"
+            } else {
+                valueText = "Unavailable"
+                unitText = ""
+            }
+            if let watts = snap.thermal.watts {
+                subtitle = String(format: "%@ · %.1f W", snap.thermal.thermalState, watts)
+            } else {
+                subtitle = "Thermal: \(snap.thermal.thermalState)"
+            }
+            fixedMax = 100
+        case .network:
+            let total = snap.network.downMbps + snap.network.upMbps
+            valueText = total >= 100 ? String(format: "%.0f", total) : String(format: "%.1f", total)
+            unitText = "Mbps"
+            subtitle = String(format: "↓ %.1f · ↑ %.1f · %@", snap.network.downMbps, snap.network.upMbps, snap.network.displayInterfaceBadge)
+            fixedMax = nil
+        case .disk:
+            let totalIO = snap.disk.readMBps + snap.disk.writeMBps
+            valueText = totalIO >= 100 ? String(format: "%.0f", totalIO) : String(format: "%.1f", totalIO)
+            unitText = "MB/s"
+            subtitle = snap.disk.freeBytes > 0
+                ? String(format: "R %.0f · W %.0f · %@", snap.disk.readMBps, snap.disk.writeMBps, snap.disk.freeString)
+                : String(format: "R %.0f · W %.0f MB/s", snap.disk.readMBps, snap.disk.writeMBps)
+            fixedMax = nil
+        }
+
+        return OverviewResourceTileView(
+            metric: metric,
+            valueText: valueText,
+            unitText: unitText,
+            subtitle: subtitle,
+            sparklineValues: sparkValues,
+            sparklineMax: fixedMax,
+            strokeColor: strokeColor,
+            fgAccentColor: fgAccent,
+            isSelected: isSelected,
             theme: theme
         ) {
-            store.drillDownToProcesses(sortBy: .cpu)
+            store.selectedOverviewMetric = metric
         }
     }
 
-    private var memoryCard: some View {
-        let mem = store.telemetry.memory
-        let pressureSemantic: DotfilesSemanticColor = {
-            switch mem.pressureLevel {
-            case .nominal: return .green
-            case .warn: return .yellow
-            case .critical: return .red
+    // MARK: - Wide Clean Area History Chart Section
+
+    private var timelineChartSection: some View {
+        let metric = store.selectedOverviewMetric
+        let snap = store.displayedTelemetry
+        let windowSamples = store.activeWindowSamples
+        let strokeColor = theme.resourceStrokeColor(for: metric)
+        let fgAccent = theme.resourceForegroundColor(for: metric)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    chartHeaderTitle(metric: metric, snap: snap, fgAccent: fgAccent)
+                    Spacer(minLength: 8)
+                    chartWindowPicker(strokeColor: strokeColor, fgAccent: fgAccent)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    chartHeaderTitle(metric: metric, snap: snap, fgAccent: fgAccent)
+                    chartWindowPicker(strokeColor: strokeColor, fgAccent: fgAccent)
+                }
+            }
+
+            // Secondary real telemetry detail line for the selected resource
+            resourceDetailStrip(metric: metric, snap: snap)
+
+            // Wide interactive area history chart
+            OverviewTimelineChartView(
+                metric: metric,
+                samples: windowSamples,
+                window: store.selectedTimeWindow,
+                selectedSampleID: store.historyStore.selectedSampleID,
+                peakAnnotation: store.activePeakAnnotation,
+                isPaused: !store.isLiveSampling,
+                theme: theme
+            ) { sampleID in
+                store.selectHistorySample(id: sampleID)
+            }
+            .frame(height: 214)
+
+            // Subtle interactive timeline footer
+            HStack(spacing: 10) {
+                if let hist = store.selectedHistorySample {
+                    Text("Inspecting \(Self.clockString(hist.timestamp)) · click Return to Live or press Esc")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.fgMutedColor)
+                } else {
+                    Text("Click or drag timeline to review any moment in the last 15 minutes")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.fgSubtleColor)
+                }
+
+                Spacer(minLength: 8)
+
+                let spanText = formatHistorySpan(samples: windowSamples)
+                Text(spanText)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.fgSubtleColor)
+            }
+        }
+    }
+
+    private func chartHeaderTitle(
+        metric: OverviewResourceMetric,
+        snap: SystemTelemetrySnapshot,
+        fgAccent: Color
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: metric.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(fgAccent)
+                    .accessibilityHidden(true)
+                Text("\(metric.rawValue) History")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.fgOnBgColor)
+            }
+
+            Text(activeMetricHeadlineValue(metric: metric, snap: snap))
+                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(fgAccent)
+
+            if let hist = store.selectedHistorySample {
+                Text("at \(Self.clockString(hist.timestamp))")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(theme.fgMutedColor)
+            }
+        }
+    }
+
+    private func chartWindowPicker(strokeColor: Color, fgAccent: Color) -> some View {
+        HStack(spacing: 8) {
+            if store.isReviewingHistory {
+                Button("Live") {
+                    store.returnToLive()
+                }
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
+                .help("Return to live telemetry")
+            }
+
+            HStack(spacing: 2) {
+                ForEach(TelemetryTimeWindow.allCases) { window in
+                    let active = store.selectedTimeWindow == window
+                    Button {
+                        store.selectedTimeWindow = window
+                    } label: {
+                        Text(window.label)
+                            .font(.system(size: 11, weight: active ? .semibold : .regular, design: .monospaced))
+                            .foregroundStyle(active ? fgAccent : theme.fgMutedColor)
+                            .padding(.horizontal, 9)
+                            .frame(height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(active ? strokeColor.opacity(0.14) : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 5))
+                    .accessibilityLabel("\(window.label) history window")
+                    .accessibilityValue(active ? "Selected" : "Not selected")
+                }
+            }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(theme.bg1Color.opacity(0.7))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(theme.subtleDividerColor, lineWidth: 1)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func resourceDetailStrip(metric: OverviewResourceMetric, snap: SystemTelemetrySnapshot) -> some View {
+        HStack(spacing: 14) {
+            switch metric {
+            case .cpu:
+                detailStat("User", String(format: "%.1f%%", snap.cpu.userPercent))
+                detailStat("System", String(format: "%.1f%%", snap.cpu.systemPercent))
+                detailStat("Idle", String(format: "%.1f%%", snap.cpu.idlePercent))
+                detailStat("Cores", "\(store.hardware.perfCores)P + \(store.hardware.effCores)E")
+            case .memory:
+                detailStat("App", String(format: "%.1f GB", snap.memory.appGB))
+                detailStat("Wired", String(format: "%.1f GB", snap.memory.wiredGB))
+                detailStat("Compressed", String(format: "%.1f GB", snap.memory.compressedGB))
+                detailStat("Cached", String(format: "%.1f GB", snap.memory.cachedGB))
+                detailStat("Swap", String(format: "%.0f MB", snap.memory.swapUsedMB))
+                detailStat("Pressure", snap.memory.pressureLevel.rawValue)
+            case .gpu:
+                detailStat("Thermal", snap.thermal.thermalState)
+                detailStat("Power", snap.thermal.watts.map { String(format: "%.1f W", $0) } ?? "Unavailable")
+                detailStat("Temp", snap.thermal.temperatureC.map { String(format: "%.1f °C", $0) } ?? "Unavailable")
+                if let pct = snap.thermal.batteryPercent {
+                    let src = snap.thermal.isCharging ? "Charging" : (snap.thermal.isPluggedIn ? "AC" : "Battery")
+                    detailStat("Battery", "\(pct)% (\(src))")
+                } else {
+                    detailStat("Power Source", "AC")
+                }
+            case .network:
+                detailStat("Download", ByteFormatters.mbps(snap.network.downMbps))
+                detailStat("Upload", ByteFormatters.mbps(snap.network.upMbps))
+                detailStat("Interface", snap.network.displayInterfaceBadge)
+                if !store.isReviewingHistory {
+                    detailStat("Sockets", "\(store.sockets.count)")
+                }
+            case .disk:
+                detailStat("Read", String(format: "%.1f MB/s", snap.disk.readMBps))
+                detailStat("Write", String(format: "%.1f MB/s", snap.disk.writeMBps))
+                detailStat("Available", snap.disk.freeBytes > 0 ? snap.disk.freeString : "Unavailable")
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+    }
+
+    private func detailStat(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.fgSubtleColor)
+            Text(value)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.fgMutedColor)
+        }
+    }
+
+    // MARK: - Compact Ranked Top Processes Table
+
+    private var topProcessesSection: some View {
+        let rows = store.overviewRankedProcesses
+        let historicalSample = store.selectedHistorySample
+        let rankLabel: String = {
+            switch store.selectedOverviewMetric {
+            case .memory: return "ranked by Memory"
+            case .network: return "ranked by Bandwidth"
+            case .cpu, .gpu, .disk: return "ranked by CPU"
             }
         }()
 
-        return OverviewInteractiveCard(
-            theme: theme,
-            accessibilityLabel: String(
-                format: "Memory, %.1f of %.0f gigabytes used, %.0f percent, %@ pressure",
-                mem.usedGB,
-                mem.totalGB,
-                mem.usedPercent,
-                mem.pressureLevel.rawValue
-            ),
-            helpText: "Open Processes sorted by Memory usage",
-            action: { store.drillDownToProcesses(sortBy: .memMB) }
-        ) { isHovered in
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: "memorychip")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.statusForegroundColor(for: .blue))
-                        .accessibilityHidden(true)
-                    CCSectionLabel("MEMORY", theme: theme)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        CCStatusPill(mem.pressureLevel.rawValue, semantic: pressureSemantic, theme: theme)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(theme.fgMutedColor)
-                            .opacity(isHovered ? 1 : 0)
-                            .accessibilityHidden(true)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Top Processes")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.fgOnBgColor)
+
+                Text(rankLabel)
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.fgMutedColor)
+
+                if let hist = historicalSample {
+                    Text("· \(Self.clockString(hist.timestamp)) snapshot")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(theme.cpuCopperForegroundColor)
+                }
+
+                Spacer(minLength: 8)
+
+                Button(historicalSample == nil ? "View all →" : "View live processes →") {
+                    let sortKey: ProcessSortKey = store.selectedOverviewMetric == .memory ? .memMB : .cpu
+                    store.drillDownToProcesses(sortBy: sortKey)
+                }
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
+            }
+            .padding(.horizontal, CCDesign.pagePadding)
+            .padding(.bottom, 8)
+
+            CCTableHeaderRow(theme: theme) {
+                Text("Process").frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
+                Text("Recent").frame(width: 72, alignment: .center)
+                Text("CPU").frame(width: 64, alignment: .trailing)
+                Text("Memory").frame(width: 78, alignment: .trailing)
+                Text("Bandwidth").frame(width: 84, alignment: .trailing)
+                Text("").frame(width: 68, alignment: .trailing)
+            }
+
+            if rows.isEmpty {
+                CCEmptyState(
+                    systemImage: "waveform.path.ecg",
+                    title: historicalSample != nil ? "No process records captured at this timestamp" : "No matching processes",
+                    subtitle: store.searchQuery.isEmpty ? nil : "Clear search to show top processes.",
+                    theme: theme,
+                    actionTitle: store.searchQuery.isEmpty ? nil : "Clear search",
+                    action: store.searchQuery.isEmpty ? nil : { store.searchQuery = "" }
+                )
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { proc in
+                        let isHistorical = historicalSample != nil
+                        let childCount = isHistorical ? 0 : (store.processChildCounts[proc.pid] ?? 0)
+                        let spark = store.overviewProcessSparkline(forPID: proc.pid)
+                        let isSelectedHistorical = isHistorical && store.selectedHistoricalProcess?.pid == proc.pid
+
+                        OverviewRankedProcessRow(
+                            proc: proc,
+                            childCount: childCount,
+                            sparklineValues: spark,
+                            isHistorical: isHistorical,
+                            isSelected: isSelectedHistorical,
+                            theme: theme,
+                            onInspect: {
+                                if let hist = historicalSample {
+                                    store.inspectHistoricalProcess(proc, from: hist)
+                                } else {
+                                    store.inspectProcess(pid: proc.pid)
+                                }
+                            },
+                            onShowFamily: {
+                                store.filterToProcessFamily(rootPID: proc.pid)
+                            },
+                            onViewLogs: {
+                                if let hist = historicalSample {
+                                    store.viewLogsAround(timestamp: hist.timestamp, processName: proc.name)
+                                } else {
+                                    store.viewLogs(for: proc.name)
+                                }
+                            },
+                            onRequestQuit: {
+                                store.requestSignal(
+                                    pid: proc.pid,
+                                    signal: SIGTERM,
+                                    label: "SIGTERM",
+                                    name: proc.name,
+                                    fromHistoricalContext: isHistorical
+                                )
+                            },
+                            onRequestKill: {
+                                store.requestSignal(
+                                    pid: proc.pid,
+                                    signal: SIGKILL,
+                                    label: "SIGKILL",
+                                    name: proc.name,
+                                    fromHistoricalContext: isHistorical
+                                )
+                            }
+                        )
                     }
-                }
-
-                HStack(alignment: .firstTextBaseline) {
-                    Text(String(format: "%.1f / %.0f GB", mem.usedGB, mem.totalGB))
-                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer()
-                    Text(String(format: "%.0f%%", mem.usedPercent))
-                        .font(.system(size: 11.5).monospacedDigit())
-                        .foregroundStyle(theme.fgMutedColor)
-                }
-
-                MemorySegmentBar(mem: mem, theme: theme)
-                    .frame(height: 8)
-
-                // Color + text legend for all 4 memory segments
-                DotfilesFlowLayout(spacing: 6, lineSpacing: 2) {
-                    memoryLegendItem("App", dot: theme.chartStrokeColor(for: .blue), theme: theme)
-                    memoryLegendItem("Wired", dot: theme.chartStrokeColor(for: .orange), theme: theme)
-                    memoryLegendItem("Comp", dot: theme.chartStrokeColor(for: .purple), theme: theme)
-                    memoryLegendItem("Cached", dot: theme.chartStrokeColor(for: .aqua), theme: theme)
-                }
-
-                HStack {
-                    Text(String(format: "App %.1fG · Wired %.1fG", mem.appGB, mem.wiredGB))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(theme.fgMutedColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 4)
-                    Text(String(format: "Swap %.0f MB", mem.swapUsedMB))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(theme.fgSubtleColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
                 }
             }
         }
     }
 
-    private func memoryLegendItem(_ label: String, dot: Color, theme: DotfilesThemePalette) -> some View {
-        HStack(spacing: 3) {
-            Circle()
-                .fill(dot)
-                .frame(width: 5.5, height: 5.5)
-                .accessibilityHidden(true)
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
+    // MARK: - Quiet Logs Footer Strip
+
+    private var quietLogsFooterStrip: some View {
+        HStack(spacing: 10) {
+            if let hist = store.selectedHistorySample {
+                let nearLogs = store.relatedLogs(around: hist.timestamp)
+                Image(systemName: "clock")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.fgMutedColor)
+                    .accessibilityHidden(true)
+                Text(
+                    nearLogs.isEmpty
+                        ? "No captured logs within ±15s of \(Self.clockString(hist.timestamp))"
+                        : "\(nearLogs.count) captured log\(nearLogs.count == 1 ? "" : "s") within ±15s of \(Self.clockString(hist.timestamp))"
+                )
+                .font(.system(size: 11))
                 .foregroundStyle(theme.fgMutedColor)
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    private var gpuThermalCard: some View {
-        let th = store.telemetry.thermal
-        return DotfilesCardSurface(theme: theme, padding: 11) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "thermometer.medium")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                Spacer(minLength: 8)
+                Button("Open filtered logs →") {
+                    store.viewLogsAround(timestamp: hist.timestamp)
+                }
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
+            } else {
+                let issues = store.recentIssuesLogs
+                if let latest = issues.first {
+                    Circle()
+                        .fill(theme.chartStrokeColor(for: latest.level == .fault ? .red : .orange))
+                        .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    CCSectionLabel("GPU & THERMAL", theme: theme)
-                    Spacer()
-                    Text(th.gpuPercent.map { String(format: "%.0f%%", $0) } ?? "—")
-                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Thermal")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(theme.fgMutedColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(th.thermalState)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(theme.statusForegroundColor(for: th.thermalState == "Nominal" ? .green : .orange))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bgColor))
-                    .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Power")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(theme.fgMutedColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(th.watts.map { String(format: "%.1f W", $0) } ?? "—")
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.fgOnBgColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bgColor))
-                    .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-                }
-
-                Spacer(minLength: 2)
-
-                HStack {
-                    if let pct = th.batteryPercent {
-                        let src = th.isCharging ? "Charging" : (th.isPluggedIn ? "AC" : "Battery")
-                        Text("Battery \(pct)% (\(src))")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(theme.fgMutedColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    } else {
-                        Text("AC Power")
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.fgMutedColor)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if let t = th.temperatureC {
-                        Text(String(format: "%.1f °C", t))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(theme.fgSubtleColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var networkCard: some View {
-        let net = store.telemetry.network
-        let totalMbps = net.downMbps + net.upMbps
-        return OverviewInteractiveCard(
-            theme: theme,
-            accessibilityLabel: String(
-                format: "Network %@, total %@, download %.1f Mbps, upload %.1f Mbps, %d sockets",
-                net.displayInterfaceBadge,
-                ByteFormatters.mbps(totalMbps),
-                net.downMbps,
-                net.upMbps,
-                store.sockets.count
-            ),
-            helpText: "Open Network view",
-            action: { store.activeSection = .network }
-        ) { isHovered in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: "network")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.statusForegroundColor(for: .aqua))
-                        .accessibilityHidden(true)
-                    CCSectionLabel("NETWORK", theme: theme)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        CCStatusPill(
-                            net.displayInterfaceBadge,
-                            semantic: net.vpnInterface != nil ? .aqua : .blue,
-                            monospaced: true,
-                            theme: theme
-                        )
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(theme.fgMutedColor)
-                            .opacity(isHovered ? 1 : 0)
-                            .accessibilityHidden(true)
-                    }
-                }
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(ByteFormatters.mbps(totalMbps))
-                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 4)
-                    Text("total")
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.fgMutedColor)
-                        .lineLimit(1)
-                }
-
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(theme.chartStrokeColor(for: .aqua))
-                                .frame(width: 5.5, height: 5.5)
-                                .accessibilityHidden(true)
-                            Text("Down ↓")
-                                .font(.system(size: 10))
-                                .foregroundStyle(theme.fgMutedColor)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                        Text(ByteFormatters.mbps(net.downMbps))
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(theme.fgOnBgColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bgColor))
-                    .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(theme.chartStrokeColor(for: .purple))
-                                .frame(width: 5.5, height: 5.5)
-                                .accessibilityHidden(true)
-                            Text("Up ↑")
-                                .font(.system(size: 10))
-                                .foregroundStyle(theme.fgMutedColor)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                        Text(ByteFormatters.mbps(net.upMbps))
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(theme.fgOnBgColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bgColor))
-                    .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-                }
-
-                Spacer(minLength: 0)
-
-                HStack {
-                    Text(net.primaryInterface)
+                    Text("\(latest.processName): \(latest.message)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 4)
-                    Text("\(store.sockets.count) sockets")
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(theme.fgSubtleColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-        }
-    }
-
-    private var diskCard: some View {
-        let disk = store.telemetry.disk
-        let hasTotal = disk.totalBytes > 0
-        let usedBytes = hasTotal && disk.totalBytes >= disk.freeBytes ? (disk.totalBytes - disk.freeBytes) : 0
-        let usedFrac = hasTotal ? min(1.0, max(0.0, Double(usedBytes) / Double(disk.totalBytes))) : 0.0
-        let usedPct = usedFrac * 100.0
-
-        return DotfilesCardSurface(theme: theme, padding: 11) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "internaldrive")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.statusForegroundColor(for: .purple))
+                        .truncationMode(.tail)
+                } else {
+                    Circle()
+                        .fill(theme.chartStrokeColor(for: .green))
+                        .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    CCSectionLabel("DISK", theme: theme)
-                    Spacer()
-                    if hasTotal {
-                        Text(String(format: "%.0f%%", usedPct))
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.fgMutedColor)
-                    }
-                }
-
-                Text(disk.freeString)
-                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(theme.fgOnBg1Color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Canvas { ctx, size in
-                    let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height * 0.5, style: .continuous)
-                    ctx.fill(track, with: .color(theme.bg2Color))
-                    let fillWidth = max(4, size.width * CGFloat(usedFrac))
-                    let bar = Path(roundedRect: CGRect(x: 0, y: 0, width: fillWidth, height: size.height), cornerRadius: size.height * 0.5, style: .continuous)
-                    ctx.fill(bar, with: .color(theme.chartStrokeColor(for: .purple)))
-                }
-                .frame(height: 8)
-
-                Spacer(minLength: 2)
-
-                HStack {
-                    Text(String(format: "R %.0f · W %.0f MB/s", disk.readMBps, disk.writeMBps))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(theme.fgMutedColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 4)
-                    Text("APFS")
+                    Text("No recent faults or warnings in captured logs")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.fgSubtleColor)
-                        .lineLimit(1)
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Responsive Telemetry Charts
-
-    @ViewBuilder
-    private func chartsGrid(isCompact: Bool) -> some View {
-        let layout = isCompact
-            ? AnyLayout(VStackLayout(spacing: CCDesign.sectionSpacing))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: CCDesign.sectionSpacing))
-
-        layout {
-            // Card 1: CPU & Memory %
-            DotfilesCardSurface(theme: theme) {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 6) {
-                                Text("CPU & Memory Telemetry")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(theme.fgOnBg1Color)
-                                    .lineLimit(1)
-                                Spacer(minLength: 6)
-                                cpuSeriesChips
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("CPU & Memory Telemetry")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(theme.fgOnBg1Color)
-                                cpuSeriesChips
-                            }
-                        }
-
-                        Text(store.isLiveSampling ? "Rolling system utilization (%)" : "Paused · system utilization (%)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.fgMutedColor)
-                    }
-
-                    CPUMemoryChartView(
-                        cpuValues: store.cpuHistory.values,
-                        memValues: store.memHistory.values,
-                        timestamps: store.cpuHistory.timestamps,
-                        totalMemoryGB: store.telemetry.memory.totalGB,
-                        showCPU: store.showCPUSeries,
-                        showMem: store.showMemSeries,
-                        isPaused: !store.isLiveSampling,
-                        theme: theme
-                    )
-                    .frame(height: 204)
+                Spacer(minLength: 8)
+                Button("Live Logs →") {
+                    store.activeSection = .logs
                 }
-                .frame(maxWidth: .infinity)
-            }
-
-            // Card 2: Network Throughput (Mbps)
-            DotfilesCardSurface(theme: theme) {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 6) {
-                                Text("Network Throughput")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(theme.fgOnBg1Color)
-                                    .lineLimit(1)
-                                Spacer(minLength: 6)
-                                networkSeriesControls
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Network Throughput")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(theme.fgOnBg1Color)
-                                networkSeriesControls
-                            }
-                        }
-
-                        HStack(spacing: 8) {
-                            Text(store.isLiveSampling ? "Rolling upload & download (Mbps)" : "Paused · upload & download (Mbps)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(theme.fgMutedColor)
-                            Spacer()
-                            Text(String(format: "↓ %.1f · ↑ %.1f Mbps", store.telemetry.network.downMbps, store.telemetry.network.upMbps))
-                                .font(.system(size: 11, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.fgOnBg1Color)
-                        }
-                    }
-
-                    NetworkThroughputChartView(
-                        downMbpsValues: store.netDownMbpsHistory.values,
-                        upMbpsValues: store.netUpMbpsHistory.values,
-                        timestamps: store.netDownMbpsHistory.timestamps,
-                        showDown: store.showDownSeries,
-                        showUp: store.showUpSeries,
-                        isPaused: !store.isLiveSampling,
-                        theme: theme
-                    )
-                    .frame(height: 204)
-                }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
             }
         }
     }
 
-    private var cpuSeriesChips: some View {
-        HStack(spacing: 6) {
-            CCFilterChip(
-                title: "CPU %",
-                active: store.showCPUSeries,
-                tint: theme.accentColor,
-                activeForeground: theme.ghostButtonForegroundColor(isActive: true),
-                dotColor: theme.accentChartStrokeColor,
-                theme: theme
-            ) {
-                store.showCPUSeries.toggle()
-            }
-            CCFilterChip(
-                title: "Memory %",
-                active: store.showMemSeries,
-                tint: theme.blueColor,
-                activeForeground: theme.statusForegroundColor(for: .blue),
-                dotColor: theme.chartStrokeColor(for: .blue),
-                theme: theme
-            ) {
-                store.showMemSeries.toggle()
-            }
+    // MARK: - Helpers
+
+    private func activeMetricHeadlineValue(metric: OverviewResourceMetric, snap: SystemTelemetrySnapshot) -> String {
+        switch metric {
+        case .cpu:
+            return String(format: "%.1f%%", snap.cpu.totalPercent)
+        case .memory:
+            return String(format: "%.1f / %.0f GB (%.0f%%)", snap.memory.usedGB, snap.memory.totalGB, snap.memory.usedPercent)
+        case .gpu:
+            return snap.thermal.gpuPercent.map { String(format: "%.0f%%", $0) } ?? "Unavailable"
+        case .network:
+            return ByteFormatters.mbps(snap.network.downMbps + snap.network.upMbps)
+        case .disk:
+            let total = snap.disk.readMBps + snap.disk.writeMBps
+            return total >= 100 ? String(format: "%.0f MB/s", total) : String(format: "%.1f MB/s", total)
         }
     }
 
-    private var networkSeriesControls: some View {
-        HStack(spacing: 6) {
-            CCFilterChip(
-                title: "Down",
-                active: store.showDownSeries,
-                tint: theme.aquaColor,
-                activeForeground: theme.statusForegroundColor(for: .aqua),
-                dotColor: theme.chartStrokeColor(for: .aqua),
-                theme: theme
-            ) {
-                store.showDownSeries.toggle()
-            }
-            CCFilterChip(
-                title: "Up",
-                active: store.showUpSeries,
-                tint: theme.purpleColor,
-                activeForeground: theme.statusForegroundColor(for: .purple),
-                dotColor: theme.chartStrokeColor(for: .purple),
-                theme: theme
-            ) {
-                store.showUpSeries.toggle()
-            }
-            CCActionButton(
-                title: store.speedTest.isRunning ? "Stop" : "Speed Test",
-                style: store.speedTest.isRunning ? .destructive : .primary,
-                size: .compact,
-                dotColor: store.speedTest.isRunning ? theme.statusForegroundColor(for: .red) : theme.onAccentColor,
-                theme: theme
-            ) {
-                store.toggleSpeedTest()
-            }
-            .help(store.speedTest.isRunning ? "Stop running speed test" : "Run networkQuality speed test (see Network tab for details)")
+    private func formatHistorySpan(samples: [TelemetryHistorySample]) -> String {
+        guard let first = samples.first, let last = samples.last, samples.count >= 2 else {
+            return "\(samples.count) sample\(samples.count == 1 ? "" : "s")"
         }
+        let secs = Int(max(0, last.timestamp.timeIntervalSince(first.timestamp)).rounded())
+        if secs >= 60 {
+            return "\(samples.count) samples · \(secs / 60)m \(secs % 60)s"
+        }
+        return "\(samples.count) samples · \(secs)s"
     }
 
-    // MARK: - Responsive Bottom Actionable Panels
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 
-    @ViewBuilder
-    private func bottomPanelsGrid(isCompact: Bool) -> some View {
-        let layout = isCompact
-            ? AnyLayout(VStackLayout(spacing: CCDesign.sectionSpacing))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: CCDesign.sectionSpacing))
+    private static func clockString(_ date: Date) -> String {
+        clockFormatter.string(from: date)
+    }
 
-        layout {
-            // Top Resource Consumers
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Top Resource Consumers")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Spacer()
-                    Button("View all processes →") {
-                        store.drillDownToProcesses(sortBy: .cpu)
-                    }
-                    .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
-                }
-                .padding(.horizontal, CCDesign.rowHorizontalPadding)
-                .frame(height: 40)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(theme.dividerColor).frame(height: 1)
-                }
-
-                if store.topCPUProcesses.isEmpty {
-                    CCEmptyState(
-                        systemImage: "waveform.path.ecg",
-                        title: "No matching processes",
-                        subtitle: store.searchQuery.isEmpty ? nil : "Clear search to show top processes.",
-                        theme: theme,
-                        actionTitle: store.searchQuery.isEmpty ? nil : "Clear search",
-                        action: store.searchQuery.isEmpty ? nil : { store.searchQuery = "" }
-                    )
-                    Spacer(minLength: 0)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(store.topCPUProcesses) { proc in
-                            OverviewProcessRow(
-                                proc: proc,
-                                theme: theme,
-                                onInspect: { store.inspectProcess(pid: proc.pid) },
-                                onRequestKill: {
-                                    store.requestSignal(pid: proc.pid, signal: SIGKILL, label: "SIGKILL", name: proc.name)
-                                },
-                                onRequestQuit: {
-                                    store.requestSignal(pid: proc.pid, signal: SIGTERM, label: "SIGTERM", name: proc.name)
-                                },
-                                onViewLogs: { store.viewLogs(for: proc.name) }
-                            )
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 264, alignment: .top)
-            .background(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).fill(theme.bg1Color))
-            .overlay(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous))
-
-            // Recent Faults & Warnings
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Recent Faults & Warnings")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Spacer()
-                    Button("Open Console →") {
-                        store.activeSection = .logs
-                    }
-                    .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
-                }
-                .padding(.horizontal, CCDesign.rowHorizontalPadding)
-                .frame(height: 40)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(theme.dividerColor).frame(height: 1)
-                }
-
-                if store.recentIssuesLogs.isEmpty {
-                    CCEmptyState(
-                        systemImage: "checkmark.shield",
-                        title: "No recent faults or warnings",
-                        subtitle: store.searchQuery.isEmpty ? "Live unified log events appear here as they occur." : "No log warnings match the current search.",
-                        theme: theme,
-                        actionTitle: store.searchQuery.isEmpty ? nil : "Clear search",
-                        action: store.searchQuery.isEmpty ? nil : { store.searchQuery = "" }
-                    )
-                    Spacer(minLength: 0)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(store.recentIssuesLogs) { entry in
-                            OverviewLogRow(entry: entry, theme: theme) {
-                                store.jumpToLog(entry)
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 264, alignment: .top)
-            .background(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).fill(theme.bg1Color))
-            .overlay(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous))
+    private static func relativeAgeString(from date: Date, to latest: Date) -> String {
+        let secs = Int(max(0, latest.timeIntervalSince(date)).rounded())
+        if secs < 1 { return "" }
+        if secs >= 60 {
+            return "\(secs / 60)m \(secs % 60)s"
         }
+        return "\(secs)s"
     }
 }
 
-// MARK: - Local-Hover Subviews
+// MARK: - Selectable Resource Tile
 
-private struct OverviewInteractiveCard<Content: View>: View {
+private struct OverviewResourceTileView: View {
+    let metric: OverviewResourceMetric
+    let valueText: String
+    let unitText: String
+    let subtitle: String
+    let sparklineValues: [Double]
+    let sparklineMax: Double?
+    let strokeColor: Color
+    let fgAccentColor: Color
+    let isSelected: Bool
     let theme: DotfilesThemePalette
-    let accessibilityLabel: String
-    let helpText: String
     let action: () -> Void
-    let content: (Bool) -> Content
 
     @StateObject private var hoverModel = DotfilesHoverModel()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(
-        theme: DotfilesThemePalette,
-        accessibilityLabel: String,
-        helpText: String,
-        action: @escaping () -> Void,
-        @ViewBuilder content: @escaping (Bool) -> Content
-    ) {
-        self.theme = theme
-        self.accessibilityLabel = accessibilityLabel
-        self.helpText = helpText
-        self.action = action
-        self.content = content
-    }
-
     var body: some View {
         Button(action: action) {
-            content(hoverModel.isHovered)
-                .padding(11)
-                .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
-                .background(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).fill(theme.bg1Color))
-                .overlay(
-                    RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous)
-                        .strokeBorder(
-                            hoverModel.isHovered ? theme.accentColor : theme.cardBorderColor,
-                            lineWidth: 1
-                        )
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: metric.systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isSelected ? fgAccentColor : strokeColor)
+                        .accessibilityHidden(true)
+                    Text(metric.rawValue)
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.fgOnBg1Color : theme.fgMutedColor)
+                    Spacer(minLength: 4)
+                    if isSelected {
+                        Circle()
+                            .fill(strokeColor)
+                            .frame(width: 5.5, height: 5.5)
+                            .accessibilityHidden(true)
+                    }
+                }
+
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(valueText)
+                        .font(.system(size: valueText == "Unavailable" ? 13 : 18, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(valueText == "Unavailable" ? theme.fgSubtleColor : theme.fgOnBg1Color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                    if !unitText.isEmpty {
+                        Text(unitText)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
+
+                MiniSparklineView(
+                    values: sparklineValues,
+                    fixedMax: sparklineMax,
+                    color: strokeColor,
+                    showAreaFill: true,
+                    theme: theme
                 )
-                .contentShape(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous))
-        }
-        .buttonStyle(
-            DotfilesPlainFocusButtonStyle(
-                theme: theme,
-                cornerRadius: CCDesign.cardRadius
+                .frame(height: 22)
+
+                Text(subtitle)
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(theme.fgSubtleColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? theme.bg1Color
+                            : (hoverModel.isHovered ? theme.bg1Color.opacity(0.65) : theme.bg1Color.opacity(0.32))
+                    )
             )
-        )
-        .help(helpText)
-        .accessibilityLabel(accessibilityLabel)
+            .overlay(
+                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? strokeColor.opacity(0.72)
+                            : (hoverModel.isHovered ? theme.cardBorderColor : theme.subtleDividerColor),
+                        lineWidth: isSelected ? 1.25 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous))
+        }
+        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: CCDesign.tileRadius))
+        .accessibilityLabel("\(metric.rawValue), \(valueText) \(unitText), \(subtitle)")
+        .accessibilityValue(isSelected ? "Selected" : "Not selected")
         .animation(
             DotfilesMotion.animation(.easeOut(duration: DotfilesMotion.quickDuration), reduceMotion: reduceMotion),
             value: hoverModel.isHovered
@@ -743,215 +811,124 @@ private struct OverviewInteractiveCard<Content: View>: View {
     }
 }
 
-private struct OverviewCPUCard: View {
-    let cpu: CPUSample
-    let hardware: HardwareInfo
-    let theme: DotfilesThemePalette
-    let action: () -> Void
+// MARK: - Compact Ranked Process Row
 
-    @StateObject private var coreHover = CoreStripHoverModel()
-
-    var body: some View {
-        let bars = cpu.perCorePercent.isEmpty ? Array(repeating: 0.0, count: hardware.totalCores) : cpu.perCorePercent
-
-        OverviewInteractiveCard(
-            theme: theme,
-            accessibilityLabel: String(
-                format: "CPU %.1f percent, User %.0f percent, System %.0f percent, %d performance and %d efficiency cores",
-                cpu.totalPercent,
-                cpu.userPercent,
-                cpu.systemPercent,
-                hardware.perfCores,
-                hardware.effCores
-            ),
-            helpText: "Open Processes sorted by CPU usage",
-            action: action
-        ) { isHovered in
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.accentForegroundColor)
-                        .accessibilityHidden(true)
-                    CCSectionLabel("CPU", theme: theme)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text(String(format: "%.1f%%", cpu.totalPercent))
-                            .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.fgOnBg1Color)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(theme.fgMutedColor)
-                            .opacity(isHovered ? 1 : 0)
-                            .accessibilityHidden(true)
-                    }
-                }
-
-                HStack(alignment: .bottom, spacing: 2.5) {
-                    ForEach(Array(bars.enumerated()), id: \.offset) { idx, val in
-                        let frac = max(0.08, min(1.0, val / 100.0))
-                        let isPerf = idx < hardware.perfCores
-                        let baseCol = val >= 65
-                            ? theme.chartStrokeColor(for: .red)
-                            : (isPerf ? theme.accentChartStrokeColor : theme.chartStrokeColor(for: .aqua))
-                        let isHoveredCore = coreHover.hoveredCoreIndex == idx
-
-                        ZStack(alignment: .bottom) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(theme.bg2Color.opacity(isHoveredCore ? 0.95 : 0.55))
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [baseCol, baseCol.opacity(0.65)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                                .frame(height: 30 * frac)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .strokeBorder(isHoveredCore ? theme.fgOnBg1Color.opacity(0.8) : Color.clear, lineWidth: 1)
-                                )
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 30)
-                        .contentShape(Rectangle())
-                        .onHover { h in
-                            if h {
-                                coreHover.hoveredCoreIndex = idx
-                            } else if coreHover.hoveredCoreIndex == idx {
-                                coreHover.hoveredCoreIndex = nil
-                            }
-                        }
-                    }
-                }
-                .frame(height: 30, alignment: .bottom)
-
-                Spacer(minLength: 2)
-
-                HStack {
-                    if let cIdx = coreHover.hoveredCoreIndex, cIdx < bars.count {
-                        let isPerf = cIdx < hardware.perfCores
-                        let label = isPerf ? "P\(cIdx + 1)" : "E\(cIdx - hardware.perfCores + 1)"
-                        Text(String(format: "%@ · %.0f%%", label, bars[cIdx]))
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(isPerf ? theme.accentForegroundColor : theme.statusForegroundColor(for: .aqua))
-                            .lineLimit(1)
-                    } else {
-                        Text(String(format: "Usr %.0f%% · Sys %.0f%%", cpu.userPercent, cpu.systemPercent))
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(theme.fgMutedColor)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    Spacer(minLength: 4)
-                    Text("\(hardware.perfCores)P + \(hardware.effCores)E")
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(theme.fgSubtleColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-        }
-    }
-}
-
-private struct MemorySegmentBar: View {
-    let mem: MemorySample
-    let theme: DotfilesThemePalette
-
-    var body: some View {
-        Canvas { ctx, size in
-            let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height * 0.5, style: .continuous)
-            ctx.fill(track, with: .color(theme.bg2Color))
-
-            let total = Double(max(1, mem.totalBytes))
-            let segments: [(UInt64, Color)] = [
-                (mem.appBytes, theme.chartStrokeColor(for: .blue)),
-                (mem.wiredBytes, theme.chartStrokeColor(for: .orange)),
-                (mem.compressedBytes, theme.chartStrokeColor(for: .purple)),
-                (mem.cachedBytes, theme.chartStrokeColor(for: .aqua))
-            ]
-
-            var x: CGFloat = 0
-            let gap: CGFloat = 1.5
-            for (bytes, color) in segments {
-                guard bytes > 0 else { continue }
-                let rawW = size.width * CGFloat(Double(bytes) / total)
-                let segW = min(size.width - x, max(2, rawW))
-                guard segW > 0 else { break }
-                let rect = CGRect(x: x, y: 0, width: segW, height: size.height)
-                let path = Path(roundedRect: rect, cornerRadius: size.height * 0.5, style: .continuous)
-                ctx.fill(path, with: .color(color))
-                x += segW + gap
-            }
-        }
-    }
-}
-
-private struct OverviewProcessRow: View {
-    let proc: ProcessEntry
+private struct OverviewRankedProcessRow: View {
+    let proc: ProcessSampleRecord
+    let childCount: Int
+    let sparklineValues: [Double]
+    let isHistorical: Bool
+    let isSelected: Bool
     let theme: DotfilesThemePalette
     let onInspect: () -> Void
-    let onRequestKill: () -> Void
-    let onRequestQuit: () -> Void
+    let onShowFamily: () -> Void
     let onViewLogs: () -> Void
+    let onRequestQuit: () -> Void
+    let onRequestKill: () -> Void
 
     @StateObject private var hoverModel = DotfilesHoverModel()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        let sparkColor = proc.cpuPercent >= 40 ? theme.chartStrokeColor(for: .red) : theme.cpuCopperStrokeColor
+        let bwText: String = {
+            guard let total = proc.totalMbps else { return "—" }
+            return total > 0.05 ? ByteFormatters.mbps(total) : "—"
+        }()
+
         HStack(spacing: 8) {
             Button(action: onInspect) {
-                HStack(spacing: 10) {
-                    Text(proc.name)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .lineLimit(1)
-                    Text("\(proc.pid)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(theme.fgSubtleColor)
-                    Spacer(minLength: 4)
+                HStack(spacing: 8) {
+                    ProcessAppIconView(
+                        bundleIdentifier: proc.bundleIdentifier,
+                        binaryPath: proc.binaryPath,
+                        category: proc.category,
+                        size: 16,
+                        theme: theme
+                    )
+
+                    HStack(spacing: 5) {
+                        Text(proc.name)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? theme.fgOnSelectionColor : theme.fgOnBgColor)
+                            .lineLimit(1)
+
+                        Text("\(proc.pid)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(isSelected ? theme.fgOnSelectionColor.opacity(0.8) : theme.fgSubtleColor)
+
+                        if childCount > 0 {
+                            Text("+\(childCount)")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(isSelected ? theme.fgOnSelectionColor : theme.fgMutedColor)
+                                .help("\(childCount) child process\(childCount == 1 ? "" : "es")")
+                        }
+                    }
+                    .frame(minWidth: 116, maxWidth: .infinity, alignment: .leading)
+
+                    MiniSparklineView(
+                        values: sparklineValues,
+                        fixedMax: nil,
+                        color: isSelected ? theme.fgOnSelectionColor : sparkColor,
+                        showAreaFill: false,
+                        theme: theme
+                    )
+                    .frame(width: 72, height: 16)
+
                     Text(String(format: "%.1f%%", proc.cpuPercent))
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(proc.cpuPercent >= 40 ? theme.statusForegroundColor(for: .red) : theme.fgOnBg1Color)
-                        .frame(width: 54, alignment: .trailing)
+                        .foregroundStyle(
+                            isSelected
+                                ? theme.fgOnSelectionColor
+                                : (proc.cpuPercent >= 40 ? theme.statusForegroundColor(for: .red) : theme.fgOnBgColor)
+                        )
+                        .frame(width: 64, alignment: .trailing)
+
                     Text(ByteFormatters.memoryMB(proc.memMB))
                         .font(.system(size: 11.5, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(theme.fgMutedColor)
-                        .frame(width: 66, alignment: .trailing)
+                        .foregroundStyle(isSelected ? theme.fgOnSelectionColor : theme.fgMutedColor)
+                        .frame(width: 78, alignment: .trailing)
+
+                    Text(bwText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(
+                            isSelected
+                                ? theme.fgOnSelectionColor
+                                : (bwText == "—" ? theme.fgSubtleColor : theme.fgMutedColor)
+                        )
+                        .frame(width: 84, alignment: .trailing)
                 }
-                .padding(.vertical, 4)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(
-                DotfilesPlainFocusButtonStyle(
-                    theme: theme,
-                    cornerRadius: 4
-                )
-            )
-            .accessibilityLabel("Inspect \(proc.name), PID \(proc.pid), \(String(format: "%.1f%%", proc.cpuPercent)) CPU, \(ByteFormatters.memoryMB(proc.memMB))")
+            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4))
+            .accessibilityLabel("\(proc.name), PID \(proc.pid), CPU \(String(format: "%.1f%%", proc.cpuPercent)), memory \(ByteFormatters.memoryMB(proc.memMB)), bandwidth \(bwText)")
 
-            Button("Kill", action: onRequestKill)
-                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme))
-                .disabled(proc.isProtected)
-                .accessibilityLabel("Force kill \(proc.name)")
-                .help(proc.isProtected ? "Protected system process" : "Confirm force kill (SIGKILL) for \(proc.name)")
+            Button("Inspect", action: onInspect)
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: isSelected || hoverModel.isHovered))
+                .frame(width: 68, alignment: .trailing)
+                .accessibilityLabel(isHistorical ? "Inspect historical snapshot of \(proc.name)" : "Inspect \(proc.name)")
         }
         .padding(.horizontal, CCDesign.rowHorizontalPadding)
-        .frame(height: 36)
-        .background(hoverModel.isHovered ? theme.cardRowHoverColor : Color.clear)
+        .frame(height: 34)
+        .background(
+            isSelected
+                ? theme.selectionBgColor.opacity(reduceTransparency ? 1.0 : 0.65)
+                : (hoverModel.isHovered ? theme.rowHoverColor : Color.clear)
+        )
         .overlay(alignment: .bottom) {
             DotfilesDivider(theme: theme, subtle: true)
         }
         .contextMenu {
-            Button("Inspect Process", action: onInspect)
-            Button("View Logs", action: onViewLogs)
-            if !proc.isProtected {
+            Button(isHistorical ? "Inspect Snapshot" : "Inspect Process", action: onInspect)
+            if !isHistorical && childCount > 0 {
+                Button("Show Process Family (\(childCount) children)", action: onShowFamily)
+            }
+            Button(isHistorical ? "View Logs Around Timestamp" : "View Logs", action: onViewLogs)
+            if !isHistorical && !proc.isProtected {
                 Divider()
                 Button("Quit (SIGTERM)", action: onRequestQuit)
                 Button("Force Kill (SIGKILL)", role: .destructive, action: onRequestKill)
@@ -965,47 +942,244 @@ private struct OverviewProcessRow: View {
     }
 }
 
-private struct OverviewLogRow: View {
-    let entry: LogEntry
+// MARK: - Read-Only Historical Process Inspector Drawer
+
+private struct HistoricalProcessInspectorView: View {
+    let record: ProcessSampleRecord
+    let sample: TelemetryHistorySample
+    let sparklineValues: [Double]
+    let relatedLogCount: Int
     let theme: DotfilesThemePalette
-    let action: () -> Void
+    let onSelectSnapshotRecord: (ProcessSampleRecord) -> Void
+    let onViewLogsAround: () -> Void
+    let onReturnToLive: () -> Void
+    let onClose: () -> Void
+
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 
     var body: some View {
-        let levelSemantic: DotfilesSemanticColor = entry.level == .fault ? .red : (entry.level == .error ? .orange : .yellow)
-        let levelIcon: String = entry.level == .fault ? "xmark.octagon.fill" : (entry.level == .error ? "exclamationmark.triangle.fill" : "exclamationmark.circle")
+        let clock = Self.clockFormatter.string(from: sample.timestamp)
+        let family = ProcessFamilyEngine.historicalFamily(for: record.pid, in: sample.topProcesses)
 
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    CCStatusPill(entry.level.rawValue, semantic: levelSemantic, systemImage: levelIcon, monospaced: true, theme: theme)
-                    Text(entry.processName)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
+        VStack(spacing: 0) {
+            // Header
+            HStack(alignment: .center, spacing: 8) {
+                ProcessAppIconView(
+                    bundleIdentifier: record.bundleIdentifier,
+                    binaryPath: record.binaryPath,
+                    category: record.category,
+                    size: 20,
+                    theme: theme
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.fgOnBgDimColor)
                         .lineLimit(1)
-                    Spacer()
-                    Text(entry.timestamp)
+                    Text("Snapshot \(clock) · PID \(record.pid)")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(theme.fgSubtleColor)
+                        .foregroundStyle(theme.cpuCopperForegroundColor)
                 }
-                Text(entry.message)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(theme.fgMutedColor)
-                    .lineLimit(1)
+                Spacer(minLength: 4)
+                DotfilesIconButton(
+                    systemName: "xmark",
+                    tooltip: "Close Historical Inspector",
+                    accessibilityLabel: "Close historical process inspector",
+                    size: .inline,
+                    surface: .bgDim,
+                    theme: theme,
+                    action: onClose
+                )
             }
-            .padding(.horizontal, CCDesign.rowHorizontalPadding)
-            .padding(.vertical, 7.5)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.subtleDividerColor).frame(height: 1)
+                DotfilesDivider(theme: theme)
             }
-            .contentShape(Rectangle())
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Read-only safety notice
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: "clock.badge.checkmark")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(theme.cpuCopperForegroundColor)
+                            .padding(.top, 1)
+                            .accessibilityHidden(true)
+                        Text("Read-only historical snapshot at \(clock). Live process signals, arguments, and open descriptors are disabled to avoid stale PID actions.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.fgMutedColor)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                            .fill(theme.cpuCopperStrokeColor.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                            .strokeBorder(theme.cpuCopperStrokeColor.opacity(0.30), lineWidth: 1)
+                    )
+
+                    // Historical CPU Sparkline up to this timestamp
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("CPU up to \(clock)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(theme.fgMutedColor)
+                            Spacer()
+                            Text(String(format: "%.1f%% · %@", record.cpuPercent, ByteFormatters.memoryMB(record.memMB)))
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.fgOnBg1Color)
+                        }
+                        if sparklineValues.count >= 2 {
+                            ProcessSparklineView(
+                                values: sparklineValues,
+                                color: record.cpuPercent >= 40 ? theme.chartStrokeColor(for: .red) : theme.cpuCopperStrokeColor,
+                                theme: theme
+                            )
+                            .frame(height: 70)
+                        } else {
+                            Text("Only 1 captured sample for this process up to \(clock).")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(theme.fgSubtleColor)
+                                .padding(.vertical, 8)
+                        }
+                    }
+
+                    DotfilesDivider(theme: theme, subtle: true)
+
+                    // Safe historical actions
+                    VStack(spacing: 7) {
+                        CCActionButton(
+                            title: "View Logs Around \(clock) (\(relatedLogCount))",
+                            style: .primary,
+                            size: .regular,
+                            fullWidth: true,
+                            theme: theme,
+                            action: onViewLogsAround
+                        )
+                        CCActionButton(
+                            title: "Return to Live",
+                            style: .secondary,
+                            size: .regular,
+                            fullWidth: true,
+                            theme: theme,
+                            action: onReturnToLive
+                        )
+                    }
+
+                    DotfilesDivider(theme: theme, subtle: true)
+
+                    // Captured Metrics
+                    VStack(alignment: .leading, spacing: 6) {
+                        CCSectionLabel("CAPTURED AT \(clock)", theme: theme)
+                        snapshotMetaRow("PID / PPID", "\(record.pid) / \(record.ppid)")
+                        snapshotMetaRow("User", record.user)
+                        snapshotMetaRow("State", record.state)
+                        snapshotMetaRow("Threads", "\(record.threads)")
+                        if let down = record.downMbps, let up = record.upMbps {
+                            snapshotMetaRow("Bandwidth", String(format: "↓ %.1f · ↑ %.1f Mbps", down, up))
+                        } else {
+                            snapshotMetaRow("Bandwidth", "Unavailable")
+                        }
+                        snapshotMetaRow("Arguments", "Unavailable in snapshot")
+                        snapshotMetaRow("Open Files", "Unavailable in snapshot")
+                    }
+
+                    if !record.binaryPath.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Binary Path")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(theme.fgMutedColor)
+                            Text(record.binaryPath)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(theme.fgOnBgDimColor)
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                    DotfilesDivider(theme: theme, subtle: true)
+
+                    // Captured Family Members in this snapshot
+                    VStack(alignment: .leading, spacing: 6) {
+                        CCSectionLabel("FAMILY IN SNAPSHOT", theme: theme)
+                        if let parent = family.parent {
+                            Button {
+                                onSelectSnapshotRecord(parent)
+                            } label: {
+                                HStack {
+                                    Text("Parent: \(parent.name) (\(parent.pid))")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(theme.fgOnBgDimColor)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(String(format: "%.1f%%", parent.cpuPercent))
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(theme.fgMutedColor)
+                                }
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4, hoverTint: theme.sidebarHoverColor))
+                        } else {
+                            Text("Parent PID \(record.ppid) not in compact top snapshot")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(theme.fgSubtleColor)
+                        }
+
+                        if !family.children.isEmpty {
+                            ForEach(family.children) { child in
+                                Button {
+                                    onSelectSnapshotRecord(child)
+                                } label: {
+                                    HStack {
+                                        Text("↳ \(child.name) (\(child.pid))")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(theme.fgOnBgDimColor)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(String(format: "%.1f%%", child.cpuPercent))
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(theme.fgMutedColor)
+                                    }
+                                    .padding(.vertical, 2.5)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4, hoverTint: theme.sidebarHoverColor))
+                            }
+                        } else {
+                            Text("No child processes captured in top snapshot")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(theme.fgSubtleColor)
+                        }
+                    }
+                }
+                .padding(14)
+            }
         }
-        .buttonStyle(
-            DotfilesPlainFocusButtonStyle(
-                theme: theme,
-                cornerRadius: 4,
-                hoverTint: theme.cardRowHoverColor
-            )
-        )
-        .accessibilityLabel("\(entry.level.rawValue) from \(entry.processName) at \(entry.timestamp): \(entry.message)")
+        .frame(width: 316)
+        .background(theme.bgDimColor)
+        .overlay(alignment: .leading) {
+            DotfilesDivider(theme: theme, axis: .vertical)
+        }
+    }
+
+    private func snapshotMetaRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.fgMutedColor)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(value.hasPrefix("Unavailable") ? theme.fgSubtleColor : theme.fgOnBgDimColor)
+                .lineLimit(1)
+        }
     }
 }

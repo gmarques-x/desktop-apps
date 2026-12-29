@@ -1,3 +1,4 @@
+import CommandCenterCore
 import SwiftUI
 
 /// Unified layout tokens for Command Center delegated to `DotfilesDesignTokens`.
@@ -34,6 +35,101 @@ extension DotfilesThemePalette {
             return chartStrokeColor(for: semantic)
         }
         return accentForegroundColor
+    }
+
+    /// Restrained warm copper RGB components for CPU strokes (`>= 3.0:1` across all 14 palettes).
+    public var cpuCopperStrokeRGB: (r: Double, g: Double, b: Double) {
+        isDark
+            ? (r: 217.0 / 255.0, g: 136.0 / 255.0, b: 92.0 / 255.0)
+            : (r: 162.0 / 255.0, g: 76.0 / 255.0, b: 34.0 / 255.0)
+    }
+
+    /// Restrained warm copper RGB components for CPU foreground text (`>= 4.5:1` across all 14 palettes).
+    public var cpuCopperForegroundRGB: (r: Double, g: Double, b: Double) {
+        isDark
+            ? (r: 236.0 / 255.0, g: 168.0 / 255.0, b: 126.0 / 255.0)
+            : (r: 132.0 / 255.0, g: 54.0 / 255.0, b: 18.0 / 255.0)
+    }
+
+    public var cpuCopperStrokeColor: Color {
+        let c = cpuCopperStrokeRGB
+        return Color(red: c.r, green: c.g, blue: c.b)
+    }
+
+    public var cpuCopperForegroundColor: Color {
+        let c = cpuCopperForegroundRGB
+        return Color(red: c.r, green: c.g, blue: c.b)
+    }
+
+    /// Unique WCAG-safe stroke color for each of the 5 Overview resource tiles.
+    public func resourceStrokeColor(for metric: OverviewResourceMetric) -> Color {
+        switch metric {
+        case .cpu: return cpuCopperStrokeColor
+        case .memory: return chartStrokeColor(for: .blue)
+        case .gpu: return chartStrokeColor(for: .purple)
+        case .network: return chartStrokeColor(for: .aqua)
+        case .disk: return chartStrokeColor(for: .green)
+        }
+    }
+
+    /// Unique WCAG-safe text/icon foreground color for each of the 5 Overview resource tiles.
+    public func resourceForegroundColor(for metric: OverviewResourceMetric) -> Color {
+        switch metric {
+        case .cpu: return cpuCopperForegroundColor
+        case .memory: return statusForegroundColor(for: .blue)
+        case .gpu: return statusForegroundColor(for: .purple)
+        case .network: return statusForegroundColor(for: .aqua)
+        case .disk: return statusForegroundColor(for: .green)
+        }
+    }
+}
+
+/// Quiet inline status indicator (small semantic dot + crisp label) that avoids repeated capsule pill clutter.
+public struct CCQuietStatusLabel: View {
+    let text: String
+    let semantic: DotfilesSemanticColor
+    let monospaced: Bool
+    let onSelection: Bool
+    let theme: DotfilesThemePalette
+
+    public init(
+        _ text: String,
+        semantic: DotfilesSemanticColor,
+        monospaced: Bool = false,
+        onSelection: Bool = false,
+        theme: DotfilesThemePalette
+    ) {
+        self.text = text
+        self.semantic = semantic
+        self.monospaced = monospaced
+        self.onSelection = onSelection
+        self.theme = theme
+    }
+
+    public var body: some View {
+        let dotColor = semantic == .neutral
+            ? theme.fgSubtleColor
+            : theme.chartStrokeColor(for: semantic)
+        let textColor: Color = {
+            if onSelection {
+                return theme.fgOnSelectionColor
+            }
+            if semantic == .neutral {
+                return theme.fgMutedColor
+            }
+            return theme.statusForegroundColor(for: semantic)
+        }()
+
+        HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(monospaced ? .system(size: 10.5, weight: .semibold, design: .monospaced) : .system(size: 11, weight: .medium))
+                .foregroundStyle(textColor)
+                .lineLimit(1)
+        }
     }
 }
 

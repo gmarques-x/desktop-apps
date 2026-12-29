@@ -358,7 +358,37 @@ struct CommandCenterUITests {
             let translucentSel = p.selectionBgSRGB.composited(over: p.bgSRGB, alpha: 0.65)
             #expect(p.fgOnSelectionSRGB.contrastRatio(against: p.selectionBgSRGB) >= 4.5, "Opaque selection contrast failed for \(p.id)")
             #expect(p.fgOnSelectionSRGB.contrastRatio(against: translucentSel) >= 4.5, "Translucent selection contrast failed for \(p.id)")
+
+            // Restrained warm copper CPU accent contrast (>= 3.0:1 stroke, >= 4.5:1 foreground) across bg, bg1, bgDim
+            let copperStrokeL = Self.relativeLuminance(p.cpuCopperStrokeRGB)
+            let copperFgL = Self.relativeLuminance(p.cpuCopperForegroundRGB)
+            for hex in [raw.bg, raw.bg1, raw.bg_dim] {
+                let bgL = Self.relativeLuminance(Self.parseHexRGB(hex))
+                #expect(Self.wcagContrast(copperStrokeL, bgL) >= 3.0, "Copper CPU stroke contrast failed for \(p.id) on \(hex)")
+                #expect(Self.wcagContrast(copperFgL, bgL) >= 4.5, "Copper CPU foreground contrast failed for \(p.id) on \(hex)")
+            }
         }
+    }
+
+    private static func parseHexRGB(_ hex: String) -> (r: Double, g: Double, b: Double) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let value = UInt32(cleaned, radix: 16) ?? 0
+        return (
+            r: Double((value >> 16) & 0xFF) / 255.0,
+            g: Double((value >> 8) & 0xFF) / 255.0,
+            b: Double(value & 0xFF) / 255.0
+        )
+    }
+
+    private static func relativeLuminance(_ rgb: (r: Double, g: Double, b: Double)) -> Double {
+        func linear(_ c: Double) -> Double {
+            c <= 0.04045 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+    }
+
+    private static func wcagContrast(_ l1: Double, _ l2: Double) -> Double {
+        (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
     }
 
     @Test func stepSelectionNavigatesUpAndDownInProcessesAndLogs() {
@@ -522,5 +552,106 @@ struct CommandCenterUITests {
         )
         #expect(yForLow >= minY && yForLow <= maxY)
         #expect(yForLow + tooltipH * 0.5 < lowPointY)
+    }
+
+    @Test func storeHistoricalSelectionUpdatesReadingsRankingsLogsAndBlocksLiveSignals() {
+        let (defaults, suite) = makeEphemeralDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = CommandCenterStore(userDefaults: defaults)
+        let t0 = Date(timeIntervalSince1970: 1_700_002_000)
+        let t1 = t0.addingTimeInterval(30)
+
+        let snap0 = SystemTelemetrySnapshot(
+            timestamp: t0,
+            cpu: CPUSample(totalPercent: 72.0),
+            memory: MemorySample(usedBytes: 10_000_000_000, totalBytes: 16_000_000_000),
+            thermal: ThermalPowerSample(gpuPercent: nil),
+            disk: DiskSample(readMBps: 45, writeMBps: 15),
+            network: NetworkSample(downMbps: 18, upMbps: 4)
+        )
+        let procs0 = [
+            ProcessEntry(pid: 501, ppid: 1, name: "HistoricalCompiler", user: "me", category: .dev, cpuPercent: 68.0, memMB: 1400, downMbps: 0, upMbps: 0, threads: 8, state: "Running"),
+            ProcessEntry(pid: 502, ppid: 501, name: "CompilerChild", user: "me", category: .dev, cpuPercent: 12.0, memMB: 200, downMbps: 0, upMbps: 0, threads: 2, state: "Running")
+        ]
+        store.recordHistorySampleForTesting(telemetry: snap0, processes: procs0, bandwidthAvailable: false)
+
+        let snap1 = SystemTelemetrySnapshot(
+            timestamp: t1,
+            cpu: CPUSample(totalPercent: 12.0),
+            memory: MemorySample(usedBytes: 6_000_000_000, totalBytes: 16_000_000_000),
+            thermal: ThermalPowerSample(gpuPercent: 18.0),
+            disk: DiskSample(readMBps: 2, writeMBps: 1),
+            network: NetworkSample(downMbps: 3, upMbps: 1)
+        )
+        let procs1 = [
+            ProcessEntry(pid: 601, ppid: 1, name: "LiveEditor", user: "me", category: .app, cpuPercent: 9.0, memMB: 500, downMbps: 2, upMbps: 1, threads: 4, state: "Running")
+        ]
+        store.recordHistorySampleForTesting(telemetry: snap1, processes: procs1, bandwidthAvailable: true)
+
+        store.ingestLogsForTesting([
+            LogEntry(id: 1, timestamp: "12:00:00.000", capturedAt: t0.addingTimeInterval(2), level: .error, processName: "HistoricalCompiler", pid: 501, subsystem: "com.swift", category: "build", threadID: "0x1", activityID: "0x1", message: "peak spike", rawJSON: "{}"),
+            LogEntry(id: 2, timestamp: "12:00:30.000", capturedAt: t1, level: .info, processName: "LiveEditor", pid: 601, subsystem: "com.editor", category: "ui", threadID: "0x2", activityID: "0x2", message: "idle", rawJSON: "{}")
+        ])
+
+        // Live state reflects t1
+        #expect(store.isReviewingHistory == false)
+        #expect(store.displayedTelemetry.cpu.totalPercent == 12.0)
+        #expect(store.overviewRankedProcesses.first?.name == "LiveEditor")
+
+        // Select t0 historical sample
+        let firstSample = store.historyStore.samples[0]
+        store.selectHistorySample(id: firstSample.id)
+        #expect(store.isReviewingHistory == true)
+        #expect(store.displayedTelemetry.cpu.totalPercent == 72.0)
+        #expect(store.displayedTelemetry.thermal.gpuPercent == nil)
+        #expect(store.overviewRankedProcesses.first?.name == "HistoricalCompiler")
+        #expect(store.overviewRankedProcesses.first?.downMbps == nil)
+
+        // Inspect historical process safely
+        let histRecord = firstSample.topProcesses.first(where: { $0.pid == 501 })!
+        store.inspectHistoricalProcess(histRecord, from: firstSample)
+        #expect(store.selectedHistoricalProcess?.pid == 501)
+        #expect(store.canSendLiveSignal(to: 501, fromHistoricalContext: true) == false)
+
+        // Signal requests from historical context must be blocked cleanly
+        store.requestSignal(pid: 501, signal: SIGKILL, label: "SIGKILL", name: "HistoricalCompiler", fromHistoricalContext: true)
+        #expect(store.pendingKillPID == nil)
+
+        // Timestamp-filtered logs around t0 return only the matching captured log
+        let nearT0 = store.relatedLogs(around: t0, radiusSeconds: 10)
+        #expect(nearT0.map(\.id) == [1])
+
+        // First Escape closes historical inspector, second returns to Live
+        store.activeSection = .overview
+        #expect(store.handleEscape() == true)
+        #expect(store.selectedHistoricalProcess == nil)
+        #expect(store.isReviewingHistory == true)
+        #expect(store.handleEscape() == true)
+        #expect(store.isReviewingHistory == false)
+        #expect(store.displayedTelemetry.cpu.totalPercent == 12.0)
+    }
+
+    @Test func storeProcessFamilyFilterScopesTableCleanly() {
+        let (defaults, suite) = makeEphemeralDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = CommandCenterStore(userDefaults: defaults)
+        store.setProcessesForTesting([
+            ProcessEntry(pid: 10, ppid: 1, name: "Browser", user: "me", category: .app, cpuPercent: 12, memMB: 600, threads: 8, state: "Running"),
+            ProcessEntry(pid: 11, ppid: 10, name: "Renderer", user: "me", category: .app, cpuPercent: 30, memMB: 400, threads: 4, state: "Running"),
+            ProcessEntry(pid: 20, ppid: 1, name: "OtherApp", user: "me", category: .app, cpuPercent: 5, memMB: 100, threads: 2, state: "Sleeping")
+        ])
+
+        #expect(store.processChildCounts[10] == 1)
+        let summary = store.familySummary(for: 10)
+        #expect(summary.totalCPUPercent == 42)
+        #expect(summary.totalMemMB == 1000)
+
+        store.filterToProcessFamily(rootPID: 10)
+        #expect(store.filteredProcesses.map(\.pid) == [11, 10])
+
+        store.clearProcessFamilyFilter()
+        #expect(store.filteredProcesses.count == 3)
     }
 }

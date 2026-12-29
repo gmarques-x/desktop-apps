@@ -63,7 +63,14 @@ public final class CommandCenterStore {
     public static let defaultSidebarWidth: CGFloat = 216
 
     // MARK: - Navigation & Chrome State
-    public var activeSection: CommandCenterSection = .overview
+    public var activeSection: CommandCenterSection = .overview {
+        didSet {
+            // Only Overview and its related log view support time travel.
+            if isReviewingHistory && activeSection != .overview && activeSection != .logs {
+                returnToLive()
+            }
+        }
+    }
     public var sidebarVisible: Bool = true
     public var sidebarWidth: CGFloat
     public var isResizingSidebar: Bool = false
@@ -73,13 +80,24 @@ public final class CommandCenterStore {
     public var searchFocusTrigger: Int = 0
     public var isLiveSampling: Bool = true
 
-    // MARK: - Telemetry & Chart Toggles
+    // MARK: - Telemetry & Rolling 15-Minute History
     public private(set) var hardware: HardwareInfo = SystemMetricsCollector.readHardwareInfo()
     public private(set) var telemetry: SystemTelemetrySnapshot = SystemTelemetrySnapshot()
     public private(set) var cpuHistory = TelemetryRingBuffer(unprimedCapacity: 60)
     public private(set) var memHistory = TelemetryRingBuffer(unprimedCapacity: 60)
     public private(set) var netDownMbpsHistory = TelemetryRingBuffer(unprimedCapacity: 60)
     public private(set) var netUpMbpsHistory = TelemetryRingBuffer(unprimedCapacity: 60)
+    public private(set) var historyStore = TelemetryHistoryStore(
+        maxRetentionSeconds: 900,
+        maxSamples: 900,
+        maxProcessesPerSample: 24
+    )
+    public private(set) var hasSampledBandwidth: Bool = false
+
+    public var selectedOverviewMetric: OverviewResourceMetric = .cpu
+    public var selectedTimeWindow: TelemetryTimeWindow = .oneMinute
+    public var selectedHistoricalProcess: ProcessSampleRecord?
+    public var selectedHistoricalSampleID: UInt64?
 
     public var showCPUSeries: Bool = true
     public var showMemSeries: Bool = true
@@ -89,8 +107,10 @@ public final class CommandCenterStore {
     // MARK: - Processes
     public private(set) var processes: [ProcessEntry] = []
     public private(set) var processesByPID: [Int32: ProcessEntry] = [:]
+    public private(set) var processChildCounts: [Int32: Int] = [:]
     public private(set) var processCPUHistory: [Int32: [Double]] = [:]
     public var processCategory: ProcessCategory = .all
+    public var processFamilyFilterRootPID: Int32?
     public var processSortKey: ProcessSortKey = .cpu
     public var processSortAscending: Bool = false
     public var selectedProcessPID: Int32?
@@ -104,6 +124,7 @@ public final class CommandCenterStore {
 
     // MARK: - Network & Speed Test
     public var speedTest = SpeedTestSnapshot()
+    public var speedTestExpanded: Bool = false
     public var networkBandwidthSort: NetworkBandwidthSort = .total
     public private(set) var sockets: [SocketEntry] = []
 
@@ -113,6 +134,8 @@ public final class CommandCenterStore {
     public private(set) var faultAndErrorCount: Int = 0
     public var selectedLogLevel: LogLevel? // nil == All
     public var logEntityFilter: String?
+    public var logTimeWindowFilter: LogTimeWindowFilter?
+    public var groupRepeatedLogs: Bool = true
     public var logAutoScroll: Bool = true
     public var selectedLogID: UInt64?
     public var includeDebugLogs: Bool = false
@@ -361,6 +384,16 @@ public final class CommandCenterStore {
     @discardableResult
     public func handleEscape() -> Bool {
         switch activeSection {
+        case .overview:
+            if selectedHistoricalProcess != nil {
+                closeHistoricalProcessInspector()
+                return true
+            }
+            if isReviewingHistory {
+                returnToLive()
+                return true
+            }
+            return false
         case .processes:
             guard inspectorVisible else { return false }
             DotfilesMotion.withReducedMotion(
@@ -374,9 +407,185 @@ public final class CommandCenterStore {
             guard selectedLogID != nil else { return false }
             selectedLogID = nil
             return true
-        case .overview, .network, .agents:
+        case .network, .agents:
             return false
         }
+    }
+
+    // MARK: - Rolling 15-Minute History & Time-Travel Review
+
+    public var isReviewingHistory: Bool {
+        historyStore.isReviewingHistory
+    }
+
+    public var selectedHistorySample: TelemetryHistorySample? {
+        historyStore.selectedSample
+    }
+
+    public var displayedTelemetry: SystemTelemetrySnapshot {
+        historyStore.selectedSample?.telemetry ?? telemetry
+    }
+
+    public var displayedTimestamp: Date {
+        historyStore.selectedSample?.timestamp ?? telemetry.timestamp
+    }
+
+    public var activeWindowSamples: [TelemetryHistorySample] {
+        historyStore.windowSamples(for: selectedTimeWindow)
+    }
+
+    public var activePeakAnnotation: TelemetryPeakAnnotation? {
+        historyStore.peakAnnotation(for: selectedOverviewMetric, in: selectedTimeWindow)
+    }
+
+    public func overviewMetricSparkline(for metric: OverviewResourceMetric) -> [Double] {
+        historyStore.sparklineValues(
+            for: metric,
+            upTo: historyStore.selectedSampleID,
+            maxPoints: 36
+        )
+    }
+
+    public func overviewProcessSparkline(forPID pid: Int32) -> [Double] {
+        if let sampleID = historyStore.selectedSampleID {
+            return historyStore.processCPUHistory(forPID: pid, upTo: sampleID, maxPoints: 24)
+        }
+        return processCPUHistory[pid] ?? historyStore.processCPUHistory(forPID: pid, upTo: nil, maxPoints: 24)
+    }
+
+    public var overviewRankedProcesses: [ProcessSampleRecord] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let base: [ProcessSampleRecord]
+        if let historical = historyStore.selectedSample {
+            base = historical.rankedProcesses(for: selectedOverviewMetric)
+        } else {
+            let liveRecords = processes.map { ProcessSampleRecord(from: $0, bandwidthAvailable: hasSampledBandwidth) }
+            switch selectedOverviewMetric {
+            case .memory:
+                base = liveRecords.sorted {
+                    if $0.memMB != $1.memMB { return $0.memMB > $1.memMB }
+                    return $0.pid < $1.pid
+                }
+            case .network:
+                base = liveRecords.sorted {
+                    let ta = $0.totalMbps ?? -1
+                    let tb = $1.totalMbps ?? -1
+                    if ta != tb { return ta > tb }
+                    if $0.cpuPercent != $1.cpuPercent { return $0.cpuPercent > $1.cpuPercent }
+                    return $0.pid < $1.pid
+                }
+            case .cpu, .gpu, .disk:
+                base = liveRecords.sorted {
+                    if $0.cpuPercent != $1.cpuPercent { return $0.cpuPercent > $1.cpuPercent }
+                    if $0.memMB != $1.memMB { return $0.memMB > $1.memMB }
+                    return $0.pid < $1.pid
+                }
+            }
+        }
+
+        return base
+            .filter { q.isEmpty || $0.name.lowercased().contains(q) || String($0.pid).contains(q) }
+            .prefix(8)
+            .map { $0 }
+    }
+
+    public func selectHistorySample(id: UInt64?) {
+        guard let id else {
+            returnToLive()
+            return
+        }
+        guard historyStore.selectSample(id: id) else { return }
+        cancelPendingKill()
+        if let current = selectedHistoricalProcess,
+           let sample = historyStore.selectedSample {
+            if let updated = sample.topProcesses.first(where: { $0.pid == current.pid }) {
+                selectedHistoricalProcess = updated
+                selectedHistoricalSampleID = sample.id
+            } else {
+                selectedHistoricalProcess = nil
+                selectedHistoricalSampleID = nil
+            }
+        }
+    }
+
+    public func selectNearestHistorySample(to timestamp: Date) {
+        if let sample = historyStore.selectNearest(to: timestamp, in: selectedTimeWindow) {
+            cancelPendingKill()
+            if let current = selectedHistoricalProcess {
+                if let updated = sample.topProcesses.first(where: { $0.pid == current.pid }) {
+                    selectedHistoricalProcess = updated
+                    selectedHistoricalSampleID = sample.id
+                } else {
+                    selectedHistoricalProcess = nil
+                    selectedHistoricalSampleID = nil
+                }
+            }
+        }
+    }
+
+    public func returnToLive() {
+        historyStore.returnToLive()
+        if logTimeWindowFilter != nil {
+            logTimeWindowFilter = nil
+            logAutoScroll = true
+        }
+        selectedHistoricalProcess = nil
+        selectedHistoricalSampleID = nil
+    }
+
+    /// Opens read-only historical inspection for a process captured in a specific historical sample.
+    /// Never queries live kernel args/lsof or enables live destructive signals.
+    public func inspectHistoricalProcess(_ record: ProcessSampleRecord, from sample: TelemetryHistorySample) {
+        guard historyStore.selectSample(id: sample.id) else { return }
+        cancelPendingKill()
+        selectedHistoricalProcess = record
+        selectedHistoricalSampleID = sample.id
+    }
+
+    public func closeHistoricalProcessInspector() {
+        selectedHistoricalProcess = nil
+        selectedHistoricalSampleID = nil
+    }
+
+    public var selectedHistoricalSampleForInspector: TelemetryHistorySample? {
+        guard let id = selectedHistoricalSampleID else { return historyStore.selectedSample }
+        return historyStore.samples.first(where: { $0.id == id })
+    }
+
+    public func relatedLogs(
+        around timestamp: Date,
+        radiusSeconds: TimeInterval = 15,
+        processName: String? = nil
+    ) -> [LogEntry] {
+        let window = LogTimeWindowFilter(center: timestamp, radiusSeconds: radiusSeconds)
+        let procFilter = processName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return logs.filter { entry in
+            guard let captured = entry.capturedAt, window.contains(captured) else {
+                return false
+            }
+            if let procFilter, !procFilter.isEmpty {
+                return entry.processName.lowercased().contains(procFilter)
+                    || entry.subsystem.lowercased().contains(procFilter)
+            }
+            return true
+        }
+    }
+
+    public func viewLogsAround(
+        timestamp: Date,
+        processName: String? = nil,
+        radiusSeconds: TimeInterval = 15
+    ) {
+        logTimeWindowFilter = LogTimeWindowFilter(center: timestamp, radiusSeconds: radiusSeconds)
+        logEntityFilter = processName
+        selectedLogLevel = nil
+        logAutoScroll = false
+        selectedLogID = nil
+        activeSection = .logs
+    }
+
+    public func clearLogTimeWindowFilter() {
+        logTimeWindowFilter = nil
     }
 
     public func focusSearch() {
@@ -408,7 +617,7 @@ public final class CommandCenterStore {
                 return true
             }
             if !entry.binaryPath.isEmpty {
-                let lastComponent = URL(fileURLWithPath: entry.binaryPath).lastPathComponent
+                let lastComponent = (entry.binaryPath as NSString).lastPathComponent
                 if lastComponent.caseInsensitiveCompare(name) == .orderedSame {
                     return true
                 }
@@ -425,13 +634,36 @@ public final class CommandCenterStore {
     }
 
     public var filteredProcesses: [ProcessEntry] {
-        ProcessFilterEngine.filterAndSort(
-            processes: processes,
+        let base: [ProcessEntry]
+        if let rootPID = processFamilyFilterRootPID {
+            let pids = ProcessFamilyEngine.familyPIDs(for: rootPID, in: processes)
+            base = processes.filter { pids.contains($0.pid) }
+        } else {
+            base = processes
+        }
+        return ProcessFilterEngine.filterAndSort(
+            processes: base,
             category: processCategory,
             searchQuery: searchQuery,
             sortKey: processSortKey,
             ascending: processSortAscending
         )
+    }
+
+    public func familySummary(for pid: Int32) -> ProcessFamilySummary {
+        ProcessFamilyEngine.familySummary(for: pid, in: processes)
+    }
+
+    public func filterToProcessFamily(rootPID: Int32) {
+        processFamilyFilterRootPID = rootPID
+        processCategory = .all
+        activeSection = .processes
+        selectProcess(pid: rootPID)
+        inspectorVisible = true
+    }
+
+    public func clearProcessFamilyFilter() {
+        processFamilyFilterRootPID = nil
     }
 
     public var topCPUProcesses: [ProcessEntry] {
@@ -472,6 +704,11 @@ public final class CommandCenterStore {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let entity = logEntityFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return logs.filter { entry in
+            if let timeFilter = logTimeWindowFilter {
+                guard let captured = entry.capturedAt, timeFilter.contains(captured) else {
+                    return false
+                }
+            }
             if let selectedLogLevel, entry.level != selectedLogLevel {
                 return false
             }
@@ -488,13 +725,16 @@ public final class CommandCenterStore {
         }
     }
 
+    public var groupedFilteredLogs: [GroupedLogEntry] {
+        LogGroupingEngine.groupConsecutive(filteredLogs)
+    }
+
     public var recentIssuesLogs: [LogEntry] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return logs
+        return Array(logs.reversed().lazy
             .filter { $0.level == .fault || $0.level == .error || $0.level == .warn }
             .filter { q.isEmpty || $0.message.lowercased().contains(q) || $0.processName.lowercased().contains(q) }
-            .suffix(5)
-            .reversed()
+            .prefix(5))
     }
 
     public var crashLoopAgentCount: Int {
@@ -591,7 +831,22 @@ public final class CommandCenterStore {
         activeSection = .processes
     }
 
-    public func requestSignal(pid: Int32, signal: Int32, label: String, name: String? = nil) {
+    public func canSendLiveSignal(to pid: Int32, fromHistoricalContext: Bool = false) -> Bool {
+        guard !isReviewingHistory, !fromHistoricalContext else { return false }
+        return !isProtectedProcess(pid: pid)
+    }
+
+    public func requestSignal(
+        pid: Int32,
+        signal: Int32,
+        label: String,
+        name: String? = nil,
+        fromHistoricalContext: Bool = false
+    ) {
+        guard !isReviewingHistory, !fromHistoricalContext else {
+            showToast("Live process actions are disabled for historical snapshots", warning: true)
+            return
+        }
         pendingKillPID = pid
         pendingKillSignal = signal
         pendingKillSignalLabel = label
@@ -613,7 +868,17 @@ public final class CommandCenterStore {
         executeSignal(pid: pid, signal: sig, label: label, name: targetName)
     }
 
-    public func executeSignal(pid: Int32, signal: Int32, label: String, name: String) {
+    public func executeSignal(
+        pid: Int32,
+        signal: Int32,
+        label: String,
+        name: String,
+        fromHistoricalContext: Bool = false
+    ) {
+        guard !isReviewingHistory, !fromHistoricalContext else {
+            showToast("Live process actions are disabled for historical snapshots", warning: true)
+            return
+        }
         do {
             try ProcessCollector.sendSignal(pid: pid, signal: signal)
             appendLocalLog(
@@ -630,6 +895,7 @@ public final class CommandCenterStore {
     }
 
     public func viewLogs(for entity: String) {
+        logTimeWindowFilter = nil
         logEntityFilter = entity
         selectedLogLevel = nil
         activeSection = .logs
@@ -660,7 +926,14 @@ public final class CommandCenterStore {
     public func copyLogJSON(_ entry: LogEntry) {
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(entry.rawJSON, forType: .string)
+        // Format only the entry the user copies, never the entire incoming stream.
+        var text = entry.rawJSON
+        if let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+           JSONSerialization.isValidJSONObject(object),
+           let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) {
+            text = String(decoding: data, as: UTF8.self)
+        }
+        pb.setString(text, forType: .string)
         showToast("Copied log entry JSON", warning: false)
     }
 
@@ -877,6 +1150,24 @@ public final class CommandCenterStore {
 
     public func recordTelemetrySampleForTesting(_ snap: SystemTelemetrySnapshot) {
         applyTelemetrySample(snap)
+        let evicted = historyStore.append(
+            telemetry: snap,
+            processes: processes,
+            bandwidthAvailable: hasSampledBandwidth
+        )
+        if evicted {
+            selectedHistoricalProcess = nil
+            selectedHistoricalSampleID = nil
+        }
+    }
+
+    public func recordHistorySampleForTesting(
+        telemetry snap: SystemTelemetrySnapshot,
+        processes procList: [ProcessEntry],
+        bandwidthAvailable: Bool = true
+    ) {
+        hasSampledBandwidth = bandwidthAvailable
+        applySampleResult(snap: snap, procList: procList)
     }
 
     public func ingestLogsForTesting(_ entries: [LogEntry]) {
@@ -891,6 +1182,7 @@ public final class CommandCenterStore {
             byPID[entry.pid] = entry
         }
         processesByPID = byPID
+        processChildCounts = ProcessFamilyEngine.directChildCounts(in: list)
     }
 
     // MARK: - Private Sampling
@@ -944,6 +1236,18 @@ public final class CommandCenterStore {
             byPID[entry.pid] = entry
         }
         processesByPID = byPID
+        processChildCounts = ProcessFamilyEngine.directChildCounts(in: procList)
+
+        let selectedEvicted = historyStore.append(
+            telemetry: snap,
+            processes: procList,
+            bandwidthAvailable: hasSampledBandwidth
+        )
+        if selectedEvicted {
+            selectedHistoricalProcess = nil
+            selectedHistoricalSampleID = nil
+            showToast("Reviewed sample aged out of 15m window · returned to Live", warning: false)
+        }
 
         // Maintain short per-PID CPU sparkline history (up to 24 real samples)
         var nextHistory = processCPUHistory
@@ -995,6 +1299,7 @@ public final class CommandCenterStore {
         guard isLiveSampling || isManualRefresh else { return }
 
         bandwidthByPID = bw
+        hasSampledBandwidth = !bw.isEmpty
         if includeSocketsAndAgents {
             sockets = socks
             launchAgents = agents
@@ -1022,9 +1327,11 @@ public final class CommandCenterStore {
 
     private func appendLocalLog(level: LogLevel, processName: String, category: String, message: String) {
         localLogID += 1
+        let now = Date()
         let entry = LogEntry(
             id: localLogID,
             timestamp: Self.shortClockNow(),
+            capturedAt: now,
             level: level,
             processName: processName,
             pid: getpid(),
@@ -1052,7 +1359,9 @@ public final class CommandCenterStore {
             }
         }
         logCountsByLevel = counts
-        faultAndErrorCount = faultsAndErrors
+        if faultAndErrorCount != faultsAndErrors {
+            faultAndErrorCount = faultsAndErrors
+        }
     }
 
     private func showToast(_ message: String, warning: Bool) {

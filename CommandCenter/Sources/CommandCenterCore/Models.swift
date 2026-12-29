@@ -467,9 +467,83 @@ public enum LogLevel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum OverviewResourceMetric: String, CaseIterable, Identifiable, Sendable {
+    case cpu = "CPU"
+    case memory = "Memory"
+    case gpu = "GPU"
+    case network = "Network"
+    case disk = "Disk"
+
+    public var id: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .cpu: return "cpu"
+        case .memory: return "memorychip"
+        case .gpu: return "sparkles.rectangle.stack"
+        case .network: return "network"
+        case .disk: return "internaldrive"
+        }
+    }
+
+    public var unit: String {
+        switch self {
+        case .cpu, .memory, .gpu: return "%"
+        case .network: return "Mbps"
+        case .disk: return "MB/s"
+        }
+    }
+
+    /// True only for metrics where macOS exposes real per-process attribution in our collectors.
+    public var supportsProcessAttribution: Bool {
+        switch self {
+        case .cpu, .memory, .network: return true
+        case .gpu, .disk: return false
+        }
+    }
+}
+
+public enum TelemetryTimeWindow: Int, CaseIterable, Identifiable, Sendable {
+    case oneMinute = 60
+    case fiveMinutes = 300
+    case fifteenMinutes = 900
+
+    public var id: Int { rawValue }
+
+    public var label: String {
+        switch self {
+        case .oneMinute: return "1m"
+        case .fiveMinutes: return "5m"
+        case .fifteenMinutes: return "15m"
+        }
+    }
+
+    public var seconds: TimeInterval {
+        TimeInterval(rawValue)
+    }
+}
+
+public struct LogTimeWindowFilter: Equatable, Sendable {
+    public let center: Date
+    public let radiusSeconds: TimeInterval
+
+    public init(center: Date, radiusSeconds: TimeInterval = 15) {
+        self.center = center
+        self.radiusSeconds = max(1, radiusSeconds)
+    }
+
+    public var start: Date { center.addingTimeInterval(-radiusSeconds) }
+    public var end: Date { center.addingTimeInterval(radiusSeconds) }
+
+    public func contains(_ date: Date) -> Bool {
+        date >= start && date <= end
+    }
+}
+
 public struct LogEntry: Identifiable, Equatable, Sendable {
     public let id: UInt64
     public let timestamp: String
+    public let capturedAt: Date?
     public let level: LogLevel
     public let processName: String
     public let pid: Int32
@@ -483,6 +557,7 @@ public struct LogEntry: Identifiable, Equatable, Sendable {
     public init(
         id: UInt64,
         timestamp: String,
+        capturedAt: Date? = nil,
         level: LogLevel,
         processName: String,
         pid: Int32,
@@ -495,6 +570,7 @@ public struct LogEntry: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.timestamp = timestamp
+        self.capturedAt = capturedAt
         self.level = level
         self.processName = processName
         self.pid = pid

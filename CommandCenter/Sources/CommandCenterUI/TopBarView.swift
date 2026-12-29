@@ -4,7 +4,6 @@ public struct TopBarView: View {
     @Bindable var store: CommandCenterStore
     let theme: DotfilesThemePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(store: CommandCenterStore, theme: DotfilesThemePalette) {
         self.store = store
@@ -42,9 +41,39 @@ public struct TopBarView: View {
             )
             .frame(minWidth: 140, idealWidth: 240, maxWidth: 280)
         } trailing: {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
+                if store.isReviewingHistory {
+                    Button {
+                        store.returnToLive()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text("Live")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.cpuCopperForegroundColor)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: DotfilesDesignTokens.toolbarIconHitSize.height)
+                        .background(
+                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                                .fill(theme.cpuCopperStrokeColor.opacity(0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                                .strokeBorder(theme.cpuCopperStrokeColor.opacity(0.45), lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius))
+                    .help("Return to Live telemetry (Esc)")
+                    .accessibilityLabel("Return to Live telemetry")
+                }
+
                 TopBarLiveButton(
                     isLiveSampling: store.isLiveSampling,
+                    isReviewingHistory: store.isReviewingHistory,
                     theme: theme
                 ) {
                     store.toggleLiveSampling()
@@ -62,7 +91,7 @@ public struct TopBarView: View {
                         : "Process Inspector (available in Processes)",
                     accessibilityLabel: "Toggle process inspector",
                     isActive: inspectorAvailable && store.inspectorVisible,
-                    surface: .bg1,
+                    surface: .bgDim,
                     theme: theme
                 ) {
                     guard store.activeSection == .processes else { return }
@@ -76,45 +105,46 @@ public struct TopBarView: View {
                     systemImage: "arrow.clockwise",
                     tooltip: "Sample Now (⌘R)",
                     accessibilityLabel: "Sample now",
-                    surface: .bg1,
+                    surface: .bgDim,
                     theme: theme
                 ) {
                     store.refreshNow()
                 }
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                    .fill(theme.bg1Color.opacity(reduceTransparency ? 1.0 : 0.9))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
-            )
         }
     }
 }
 
 private struct TopBarLiveButton: View {
     let isLiveSampling: Bool
+    let isReviewingHistory: Bool
     let theme: DotfilesThemePalette
     let action: () -> Void
 
     var body: some View {
-        let dotColor = theme.statusForegroundColor(for: isLiveSampling ? .green : .yellow)
+        let dotColor: Color = {
+            if !isLiveSampling {
+                return theme.statusForegroundColor(for: .yellow)
+            }
+            return isReviewingHistory ? theme.cpuCopperStrokeColor : theme.statusForegroundColor(for: .green)
+        }()
+        let labelText: String = {
+            if !isLiveSampling { return "Paused" }
+            return isReviewingHistory ? "History" : "Live"
+        }()
+
         Button(action: action) {
             HStack(spacing: 5) {
                 Circle()
                     .fill(dotColor)
-                    .frame(width: 6.5, height: 6.5)
+                    .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
-                Text(isLiveSampling ? "Live · 1s" : "Paused")
+                Text(labelText)
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .foregroundStyle(theme.fgOnBgDimColor)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
             .frame(minHeight: DotfilesDesignTokens.toolbarIconHitSize.height)
             .contentShape(Rectangle())
         }
@@ -122,11 +152,11 @@ private struct TopBarLiveButton: View {
             DotfilesPlainFocusButtonStyle(
                 theme: theme,
                 cornerRadius: DotfilesDesignTokens.controlRadius,
-                hoverTint: theme.cardRowHoverColor
+                hoverTint: theme.sidebarHoverColor
             )
         )
         .help("Pause / Resume Live Sampling (⌘P)")
-        .accessibilityLabel(isLiveSampling ? "Live sampling active, 1 second interval" : "Live sampling paused")
+        .accessibilityLabel(isLiveSampling ? "Live sampling active" : "Live sampling paused")
         .accessibilityHint("Toggles live telemetry, log streaming, and speed test updates")
     }
 }

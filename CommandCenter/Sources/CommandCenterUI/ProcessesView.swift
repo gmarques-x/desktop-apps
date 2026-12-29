@@ -24,7 +24,7 @@ public struct ProcessesView: View {
             let showUserColumn = tableWidth >= 620
 
             VStack(spacing: 0) {
-                // Unified 32pt Category Filter Sub-Bar
+                // Unified 32pt Category & Family Filter Sub-Bar
                 CCToolbarBar(theme: theme) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -38,6 +38,40 @@ public struct ProcessesView: View {
                                 ) {
                                     store.processCategory = cat
                                 }
+                            }
+
+                            if let familyPID = store.processFamilyFilterRootPID {
+                                let rootName = store.process(forPID: familyPID)?.name ?? "PID \(familyPID)"
+                                let activeFg = theme.cpuCopperForegroundColor
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(activeFg)
+                                        .accessibilityHidden(true)
+                                    Text("Family: \(rootName)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(activeFg)
+                                    Button {
+                                        store.clearProcessFamilyFilter()
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(activeFg)
+                                            .frame(
+                                                minWidth: DotfilesDesignTokens.inlineIconHitSize.width,
+                                                minHeight: DotfilesDesignTokens.inlineIconHitSize.height
+                                            )
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4))
+                                    .accessibilityLabel("Clear process family filter for \(rootName)")
+                                    .help("Show all processes")
+                                }
+                                .padding(.leading, 9)
+                                .padding(.trailing, 3)
+                                .frame(height: 24)
+                                .background(Capsule().fill(theme.cpuCopperStrokeColor.opacity(0.14)))
+                                .overlay(Capsule().strokeBorder(theme.cpuCopperStrokeColor.opacity(0.55), lineWidth: 1))
                             }
                         }
                     }
@@ -102,7 +136,7 @@ public struct ProcessesView: View {
         VStack(spacing: 0) {
             CCTableHeaderRow(theme: theme) {
                 sortHeader("Name", key: .name, alignment: .leading)
-                    .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
                 sortHeader("PID", key: .pid, alignment: .trailing)
                     .frame(width: 50, alignment: .trailing)
                 if showUserColumn {
@@ -110,26 +144,29 @@ public struct ProcessesView: View {
                         .frame(minWidth: 54, maxWidth: 92, alignment: .leading)
                 }
                 sortHeader("CPU %", key: .cpu, alignment: .trailing)
-                    .frame(width: 84, alignment: .trailing)
+                    .frame(width: 82, alignment: .trailing)
                 sortHeader("Memory", key: .memMB, alignment: .trailing)
-                    .frame(width: 90, alignment: .trailing)
+                    .frame(width: 88, alignment: .trailing)
                 if showThreadsColumn {
                     sortHeader("Threads", key: .threads, alignment: .trailing)
-                        .frame(width: 58, alignment: .trailing)
+                        .frame(width: 56, alignment: .trailing)
                 }
                 sortHeader("State", key: .state, alignment: .leading)
-                    .frame(width: 86, alignment: .leading)
+                    .frame(width: 82, alignment: .leading)
             }
 
             if list.isEmpty {
                 Spacer()
+                let hasFamilyFilter = store.processFamilyFilterRootPID != nil
                 CCEmptyState(
                     systemImage: "magnifyingglass",
                     title: "No processes match the current filter",
-                    subtitle: "Try clearing the search box or switching category.",
+                    subtitle: "Try clearing search, family filter, or switching category.",
                     theme: theme,
-                    actionTitle: store.searchQuery.isEmpty ? nil : "Clear search",
-                    action: store.searchQuery.isEmpty ? nil : { store.searchQuery = "" }
+                    actionTitle: !store.searchQuery.isEmpty ? "Clear search" : (hasFamilyFilter ? "Clear family filter" : nil),
+                    action: !store.searchQuery.isEmpty
+                        ? { store.searchQuery = "" }
+                        : (hasFamilyFilter ? { store.clearProcessFamilyFilter() } : nil)
                 )
                 Spacer()
             } else {
@@ -140,6 +177,7 @@ public struct ProcessesView: View {
                             ForEach(Array(list.enumerated()), id: \.element.id) { idx, proc in
                                 ProcessRowView(
                                     proc: proc,
+                                    childCount: store.processChildCounts[proc.pid] ?? 0,
                                     index: idx,
                                     maxMemMB: maxMemMB,
                                     showUserColumn: showUserColumn,
@@ -149,6 +187,7 @@ public struct ProcessesView: View {
                                     sortAscending: store.processSortAscending,
                                     theme: theme,
                                     onSelect: { store.selectProcess(pid: proc.pid) },
+                                    onShowFamily: { store.filterToProcessFamily(rootPID: proc.pid) },
                                     onRequestQuit: {
                                         store.requestSignal(pid: proc.pid, signal: SIGTERM, label: "SIGTERM", name: proc.name)
                                     },
@@ -194,7 +233,7 @@ public struct ProcessesView: View {
         } label: {
             Text(title + arrow)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(active ? theme.accentForegroundColor : theme.fgMutedColor)
+                .foregroundStyle(active ? theme.cpuCopperForegroundColor : theme.fgMutedColor)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
                 .contentShape(Rectangle())
         }
@@ -209,14 +248,23 @@ public struct ProcessesView: View {
     private func inspectorPane(showCloseButton: Bool) -> some View {
         VStack(spacing: 0) {
             if let proc = store.selectedProcess {
+                let family = store.familySummary(for: proc.pid)
+
                 HStack(alignment: .center, spacing: 8) {
+                    ProcessAppIconView(
+                        bundleIdentifier: proc.bundleIdentifier,
+                        binaryPath: proc.binaryPath,
+                        category: proc.category,
+                        size: 20,
+                        theme: theme
+                    )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(proc.name)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.fgOnBgDimColor)
                             .lineLimit(1)
                         Text("PID \(proc.pid) · PPID \(proc.ppid) · \(proc.arch)")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(theme.fgMutedColor)
                     }
                     Spacer(minLength: 4)
@@ -244,32 +292,29 @@ public struct ProcessesView: View {
 
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 14) {
-                        // Sparkline tile
+                        // Live CPU Sparkline
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text("Live CPU")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(theme.fgMutedColor)
                                 Spacer()
-                                Text("\(String(format: "%.1f%%", proc.cpuPercent)) · Mem \(ByteFormatters.memoryMB(proc.memMB))")
+                                Text("\(String(format: "%.1f%%", proc.cpuPercent)) · \(ByteFormatters.memoryMB(proc.memMB))")
                                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                     .monospacedDigit()
-                                    .foregroundStyle(theme.fgOnBg1Color)
+                                    .foregroundStyle(theme.fgOnBgDimColor)
                             }
                             ProcessSparklineView(
                                 values: store.processCPUHistory[proc.pid] ?? [proc.cpuPercent],
-                                color: proc.cpuPercent >= 40 ? theme.chartStrokeColor(for: .red) : theme.accentChartStrokeColor,
+                                color: proc.cpuPercent >= 40 ? theme.chartStrokeColor(for: .red) : theme.cpuCopperStrokeColor,
                                 theme: theme
                             )
-                            .frame(height: 76)
+                            .frame(height: 72)
                         }
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bg1Color))
-                        .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
 
-                        // Action Buttons
-                        VStack(spacing: 8) {
-                            HStack(spacing: 8) {
+                        // Action Buttons (kept in Inspector, not repeated on every row)
+                        VStack(spacing: 7) {
+                            HStack(spacing: 7) {
                                 CCActionButton(
                                     title: "Quit (SIGTERM)",
                                     style: .secondary,
@@ -293,7 +338,7 @@ public struct ProcessesView: View {
                                 }
                             }
 
-                            HStack(spacing: 8) {
+                            HStack(spacing: 7) {
                                 let isSuspended = proc.state == "Suspended"
                                 CCActionButton(
                                     title: isSuspended ? "Resume" : "Suspend",
@@ -320,20 +365,126 @@ public struct ProcessesView: View {
                             }
                         }
 
-                        // Metadata
-                        VStack(alignment: .leading, spacing: 7) {
-                            CCSectionLabel("METADATA", theme: theme)
+                        DotfilesDivider(theme: theme, subtle: true)
 
-                            VStack(spacing: 5) {
-                                metaLine("User", proc.user)
-                                metaLine("Uptime", proc.uptime)
-                                metaLine("Threads", "\(proc.threads)")
-                                metaLine("Bandwidth", String(format: "↓ %.1f · ↑ %.1f Mbps", proc.downMbps, proc.upMbps))
-                                metaLine("State", proc.state)
+                        // Process Family (Parent, Children & Family Totals)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                CCSectionLabel("PROCESS FAMILY", theme: theme)
+                                Spacer()
+                                if family.descendantCount > 0 {
+                                    let isFilteringThisFamily = store.processFamilyFilterRootPID == proc.pid
+                                    Button(isFilteringThisFamily ? "Show All" : "Filter Table") {
+                                        if isFilteringThisFamily {
+                                            store.clearProcessFamilyFilter()
+                                        } else {
+                                            store.filterToProcessFamily(rootPID: proc.pid)
+                                        }
+                                    }
+                                    .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: isFilteringThisFamily))
+                                }
                             }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bg1Color))
-                            .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
+
+                            if let parent = family.parent {
+                                Button {
+                                    store.selectProcess(pid: parent.pid)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.turn.left.up")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(theme.fgSubtleColor)
+                                            .accessibilityHidden(true)
+                                        Text("Parent: \(parent.name)")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(theme.fgOnBgDimColor)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("PID \(parent.pid)")
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(theme.fgSubtleColor)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4, hoverTint: theme.sidebarHoverColor))
+                            }
+
+                            if family.descendantCount > 0 {
+                                HStack {
+                                    Text("Family Total (\(family.descendantCount + 1))")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(theme.fgMutedColor)
+                                    Spacer()
+                                    Text(String(format: "%.1f%% · %@", family.totalCPUPercent, ByteFormatters.memoryMB(family.totalMemMB)))
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .monospacedDigit()
+                                        .foregroundStyle(theme.fgOnBgDimColor)
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(family.directChildren.prefix(8)) { child in
+                                        Button {
+                                            store.selectProcess(pid: child.pid)
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                ProcessAppIconView(
+                                                    bundleIdentifier: child.bundleIdentifier,
+                                                    binaryPath: child.binaryPath,
+                                                    category: child.category,
+                                                    size: 13,
+                                                    theme: theme
+                                                )
+                                                Text(child.name)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(theme.fgOnBgDimColor)
+                                                    .lineLimit(1)
+                                                Text("\(child.pid)")
+                                                    .font(.system(size: 10, design: .monospaced))
+                                                    .foregroundStyle(theme.fgSubtleColor)
+                                                Spacer()
+                                                Text(String(format: "%.1f%%", child.cpuPercent))
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(theme.fgMutedColor)
+                                                Text(ByteFormatters.memoryMB(child.memMB))
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(theme.fgSubtleColor)
+                                            }
+                                            .padding(.vertical, 3)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4, hoverTint: theme.sidebarHoverColor))
+                                    }
+                                    if family.directChildren.count > 8 {
+                                        Text("+\(family.directChildren.count - 8) more direct children")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(theme.fgSubtleColor)
+                                            .padding(.top, 2)
+                                    }
+                                }
+                            } else {
+                                Text("No child processes")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(theme.fgSubtleColor)
+                            }
+                        }
+
+                        DotfilesDivider(theme: theme, subtle: true)
+
+                        // Metadata
+                        VStack(alignment: .leading, spacing: 6) {
+                            CCSectionLabel("METADATA", theme: theme)
+                            metaLine("User", proc.user)
+                            metaLine("Uptime", proc.uptime)
+                            metaLine("Threads", "\(proc.threads)")
+                            metaLine(
+                                "Bandwidth",
+                                store.hasSampledBandwidth
+                                    ? String(format: "↓ %.1f · ↑ %.1f Mbps", proc.downMbps, proc.upMbps)
+                                    : "Sampling…"
+                            )
+                            metaLine("State", proc.state)
 
                             if !proc.binaryPath.isEmpty {
                                 VStack(alignment: .leading, spacing: 3) {
@@ -342,13 +493,10 @@ public struct ProcessesView: View {
                                         .foregroundStyle(theme.fgMutedColor)
                                     Text(proc.binaryPath)
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(theme.fgOnBg1Color)
+                                        .foregroundStyle(theme.fgOnBgDimColor)
                                         .textSelection(.enabled)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(9)
-                                .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bg1Color))
-                                .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
+                                .padding(.top, 4)
                             }
 
                             if !store.selectedProcessArgs.isEmpty {
@@ -358,26 +506,25 @@ public struct ProcessesView: View {
                                         .foregroundStyle(theme.fgMutedColor)
                                     Text(store.selectedProcessArgs)
                                         .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(theme.fgOnBg1Color)
+                                        .foregroundStyle(theme.fgOnBgDimColor)
                                         .textSelection(.enabled)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(9)
-                                .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bg1Color))
-                                .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
+                                .padding(.top, 4)
                             }
                         }
 
+                        DotfilesDivider(theme: theme, subtle: true)
+
                         // Open Files & Sockets
-                        VStack(alignment: .leading, spacing: 7) {
+                        VStack(alignment: .leading, spacing: 6) {
                             CCSectionLabel("OPEN FILES & SOCKETS", theme: theme)
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                if store.selectedProcessOpenFiles.isEmpty {
-                                    Text("No accessible descriptors or loading…")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(theme.fgSubtleColor)
-                                } else {
+                            if store.selectedProcessOpenFiles.isEmpty {
+                                Text("No accessible descriptors or loading…")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(theme.fgSubtleColor)
+                            } else {
+                                VStack(alignment: .leading, spacing: 3) {
                                     ForEach(Array(store.selectedProcessOpenFiles.prefix(16).enumerated()), id: \.offset) { _, line in
                                         Text(line)
                                             .font(.system(size: 10.5, design: .monospaced))
@@ -391,10 +538,6 @@ public struct ProcessesView: View {
                                     }
                                 }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(9)
-                            .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bg1Color))
-                            .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
                         }
                     }
                     .padding(14)
@@ -407,7 +550,7 @@ public struct ProcessesView: View {
         .frame(width: 316)
         .background(theme.bgDimColor)
         .overlay(alignment: .leading) {
-            Rectangle().fill(theme.dividerColor).frame(width: 1)
+            DotfilesDivider(theme: theme, axis: .vertical)
         }
     }
 
@@ -419,7 +562,7 @@ public struct ProcessesView: View {
             Spacer()
             Text(value)
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnBgDimColor)
                 .lineLimit(1)
         }
     }
@@ -427,6 +570,7 @@ public struct ProcessesView: View {
 
 private struct ProcessRowView: View {
     let proc: ProcessEntry
+    let childCount: Int
     let index: Int
     let maxMemMB: Double
     let showUserColumn: Bool
@@ -436,6 +580,7 @@ private struct ProcessRowView: View {
     let sortAscending: Bool
     let theme: DotfilesThemePalette
     let onSelect: () -> Void
+    let onShowFamily: () -> Void
     let onRequestQuit: () -> Void
     let onRequestKill: () -> Void
     let onToggleSuspend: () -> Void
@@ -445,32 +590,33 @@ private struct ProcessRowView: View {
 
     var body: some View {
         let cpuFrac = min(1.0, max(0.0, proc.cpuPercent / 100.0))
-        let cpuColor = proc.cpuPercent >= 40 ? theme.redColor : (proc.cpuPercent >= 15 ? theme.orangeColor : theme.accentColor)
+        let cpuColor = proc.cpuPercent >= 40 ? theme.redColor : theme.cpuCopperStrokeColor
         let memFrac = min(1.0, max(0.0, proc.memMB / maxMemMB))
         let memColor = memFrac >= 0.80 ? theme.orangeColor : theme.blueColor
-
-        let badgeText: String? = {
-            guard index == 0 && !sortAscending else { return nil }
-            if sortKey == .cpu { return "#1 CPU" }
-            if sortKey == .memMB { return "#1 RAM" }
-            return nil
-        }()
-        let badgeSemantic: DotfilesSemanticColor = sortKey == .cpu ? .red : .blue
         let stateSemantic: DotfilesSemanticColor = proc.state == "Running" ? .green : (proc.state == "Suspended" ? .yellow : .neutral)
-        let stateIcon: String = proc.state == "Running" ? "play.fill" : (proc.state == "Suspended" ? "pause.fill" : "moon.fill")
 
         Button(action: onSelect) {
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
+                    ProcessAppIconView(
+                        bundleIdentifier: proc.bundleIdentifier,
+                        binaryPath: proc.binaryPath,
+                        category: proc.category,
+                        size: 15,
+                        theme: theme
+                    )
                     Text(proc.name)
                         .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? theme.fgOnSelectionColor : theme.fgOnBgColor)
                         .lineLimit(1)
-                    if let badgeText {
-                        CCStatusPill(badgeText, semantic: badgeSemantic, onSelection: isSelected, theme: theme)
+                    if childCount > 0 {
+                        Text("+\(childCount)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(isSelected ? theme.fgOnSelectionColor.opacity(0.85) : theme.fgSubtleColor)
+                            .help("\(childCount) child process\(childCount == 1 ? "" : "es")")
                     }
                 }
-                .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
 
                 Text("\(proc.pid)")
                     .font(.system(size: 11.5, design: .monospaced))
@@ -490,7 +636,7 @@ private struct ProcessRowView: View {
                         let w = size.width * CGFloat(cpuFrac)
                         guard w > 0 else { return }
                         let rect = CGRect(x: size.width - w, y: 0, width: w, height: size.height)
-                        let fill = isSelected ? theme.fgOnSelectionColor.opacity(0.14) : cpuColor.opacity(0.22)
+                        let fill = isSelected ? theme.fgOnSelectionColor.opacity(0.14) : cpuColor.opacity(0.20)
                         ctx.fill(Path(roundedRect: rect, cornerRadius: 3, style: .continuous), with: .color(fill))
                     }
                     Text(String(format: "%.1f%%", proc.cpuPercent))
@@ -503,14 +649,14 @@ private struct ProcessRowView: View {
                         )
                         .padding(.horizontal, 5)
                 }
-                .frame(width: 84, height: 20)
+                .frame(width: 82, height: 20)
 
                 ZStack(alignment: .trailing) {
                     Canvas { ctx, size in
                         let w = size.width * CGFloat(memFrac)
                         guard w > 0 else { return }
                         let rect = CGRect(x: size.width - w, y: 0, width: w, height: size.height)
-                        let fill = isSelected ? theme.fgOnSelectionColor.opacity(0.14) : memColor.opacity(0.20)
+                        let fill = isSelected ? theme.fgOnSelectionColor.opacity(0.14) : memColor.opacity(0.18)
                         ctx.fill(Path(roundedRect: rect, cornerRadius: 3, style: .continuous), with: .color(fill))
                     }
                     Text(ByteFormatters.memoryMB(proc.memMB))
@@ -523,17 +669,17 @@ private struct ProcessRowView: View {
                         )
                         .padding(.horizontal, 5)
                 }
-                .frame(width: 90, height: 20)
+                .frame(width: 88, height: 20)
 
                 if showThreadsColumn {
                     Text("\(proc.threads)")
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(isSelected ? theme.fgOnSelectionColor : theme.fgMutedColor)
-                        .frame(width: 58, alignment: .trailing)
+                        .frame(width: 56, alignment: .trailing)
                 }
 
-                CCStatusPill(proc.state, semantic: stateSemantic, systemImage: stateIcon, onSelection: isSelected, theme: theme)
-                    .frame(width: 86, alignment: .leading)
+                CCQuietStatusLabel(proc.state, semantic: stateSemantic, onSelection: isSelected, theme: theme)
+                    .frame(width: 82, alignment: .leading)
             }
             .padding(.horizontal, CCDesign.rowHorizontalPadding)
             .frame(height: 30)
@@ -554,6 +700,9 @@ private struct ProcessRowView: View {
         .accessibilityValue(isSelected ? "Selected" : "")
         .contextMenu {
             Button("Inspect Process", action: onSelect)
+            if childCount > 0 {
+                Button("Filter to Family (\(childCount) children)", action: onShowFamily)
+            }
             Button("View Logs", action: onViewLogs)
             if !proc.isProtected {
                 Divider()

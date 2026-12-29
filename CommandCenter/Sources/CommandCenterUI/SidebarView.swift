@@ -3,7 +3,6 @@ import SwiftUI
 public struct SidebarView: View {
     @Bindable var store: CommandCenterStore
     let theme: DotfilesThemePalette
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(store: CommandCenterStore, theme: DotfilesThemePalette) {
         self.store = store
@@ -24,43 +23,35 @@ public struct SidebarView: View {
 
             DotfilesDivider(theme: theme, subtle: true)
 
-            // Hardware footer card
+            // Quiet hairline-separated hardware summary footer (no heavy boxed card)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Image(systemName: "laptopcomputer")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.accentForegroundColor)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.fgMutedColor)
                         .accessibilityHidden(true)
                     Text(store.hardware.chipName)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBg1Color)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
-                Text(String(format: "%.0f GB · %d Cores", store.hardware.totalMemoryGB, store.hardware.totalCores))
-                    .font(.system(size: 11).monospacedDigit())
+                Text(String(format: "%.0f GB · %d Cores · Up %@", store.hardware.totalMemoryGB, store.hardware.totalCores, store.hardware.uptimeString))
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text("\(store.hardware.osVersionString) · Up \(store.hardware.uptimeString)")
-                    .font(.system(size: 11).monospacedDigit())
+                Text(store.hardware.osVersionString)
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(theme.fgSubtleColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                    .fill(theme.bg1Color.opacity(reduceTransparency ? 1.0 : 0.9))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
-            )
-            .padding(10)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
             .accessibilityElement(children: .combine)
         }
         .frame(width: store.sidebarWidth)
@@ -207,28 +198,26 @@ private struct SidebarNavRow: View {
                 Spacer(minLength: 4)
 
                 if let badge {
-                    Text(badge)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(badgeTextColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule().fill(
-                                badgeBaseColor?.opacity(0.15)
-                                    ?? (isSelected ? theme.bg2Color : theme.bg2Color.opacity(0.8))
-                            )
-                        )
-                        .background {
-                            if isSelected && badgeBaseColor != nil {
-                                Capsule().fill(theme.bg1Color)
-                            }
+                    if let badgeSemantic, let badgeBaseColor {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(theme.chartStrokeColor(for: badgeSemantic))
+                                .frame(width: 5, height: 5)
+                                .accessibilityHidden(true)
+                            Text(badge)
+                                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(badgeTextColor)
                         }
-                        .overlay(
-                            Capsule().strokeBorder(
-                                (badgeBaseColor ?? theme.bg3Color).opacity(badgeBaseColor != nil ? 0.34 : 0.65),
-                                lineWidth: 1
-                            )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule().fill(badgeBaseColor.opacity(0.12))
                         )
+                    } else {
+                        Text(badge)
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor.opacity(0.85) : theme.fgSubtleColor)
+                    }
                 }
             }
             .padding(.horizontal, 8)

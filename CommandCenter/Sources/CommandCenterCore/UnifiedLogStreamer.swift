@@ -26,6 +26,7 @@ public enum LogStreamParser {
 
         let rawTimestamp = obj["timestamp"] as? String ?? ""
         let shortTime = formatShortTimestamp(rawTimestamp)
+        let parsedDate = parseTimestampDate(rawTimestamp)
 
         let imagePath = obj["processImagePath"] as? String ?? ""
         let processName = imagePath.isEmpty ? "kernel" : URL(fileURLWithPath: imagePath).lastPathComponent
@@ -36,17 +37,10 @@ public enum LogStreamParser {
         let aidNum = (obj["activityIdentifier"] as? NSNumber)?.uint64Value ?? 0
         let message = obj["eventMessage"] as? String ?? ""
 
-        let prettyJSON: String
-        if let prettyData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
-           let str = String(data: prettyData, encoding: .utf8) {
-            prettyJSON = str
-        } else {
-            prettyJSON = trimmed
-        }
-
         return LogEntry(
             id: id,
             timestamp: shortTime,
+            capturedAt: parsedDate,
             level: level,
             processName: processName,
             pid: pid,
@@ -55,8 +49,24 @@ public enum LogStreamParser {
             threadID: String(format: "0x%llx", tidNum),
             activityID: String(format: "0x%llx", aidNum),
             message: message,
-            rawJSON: prettyJSON
+            rawJSON: trimmed
         )
+    }
+
+    // Unified logging emits local timestamps with a numeric offset and optional fractions.
+    // Reuse value-type format styles on this high-volume path.
+    private static let fractionalTimestamp = Date.ISO8601FormatStyle(
+        dateTimeSeparator: .space, timeZoneSeparator: .omitted, includingFractionalSeconds: true
+    )
+    private static let wholeTimestamp = Date.ISO8601FormatStyle(
+        dateTimeSeparator: .space, timeZoneSeparator: .omitted
+    )
+
+    public static func parseTimestampDate(_ raw: String) -> Date? {
+        guard !raw.isEmpty else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let style = trimmed.contains(".") ? fractionalTimestamp : wholeTimestamp
+        return try? style.parse(trimmed)
     }
 
     private static func formatShortTimestamp(_ raw: String) -> String {

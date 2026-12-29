@@ -123,7 +123,6 @@ private struct LaunchAgentRowView: View {
 
     var body: some View {
         let statusSemantic: DotfilesSemanticColor = agent.isCrashLoop ? .red : (agent.pid != nil ? .green : .neutral)
-        let statusIcon: String = agent.isCrashLoop ? "exclamationmark.triangle.fill" : (agent.pid != nil ? "checkmark.circle.fill" : "pause.circle")
 
         HStack(spacing: 8) {
             Text(agent.label)
@@ -139,7 +138,7 @@ private struct LaunchAgentRowView: View {
                     .frame(width: 68, alignment: .leading)
             }
 
-            CCStatusPill(agent.status, semantic: statusSemantic, systemImage: statusIcon, theme: theme)
+            CCQuietStatusLabel(agent.status, semantic: statusSemantic, theme: theme)
                 .frame(width: isNarrow ? 98 : 104, alignment: .leading)
 
             if !isNarrow {
@@ -167,7 +166,7 @@ private struct LaunchAgentRowView: View {
 
                 CCActionButton(
                     title: agent.pid == nil ? "Start" : "Stop",
-                    style: agent.pid == nil ? .secondary : .destructive,
+                    style: .secondary,
                     size: .compact,
                     isDisabled: isInFlight,
                     theme: theme,

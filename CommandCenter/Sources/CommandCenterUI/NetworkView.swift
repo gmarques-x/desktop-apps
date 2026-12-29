@@ -13,262 +13,137 @@ public struct NetworkView: View {
 
     public var body: some View {
         GeometryReader { geo in
-            let cardWidth = max(320, geo.size.width - CCDesign.pagePadding * 2)
-            let isCompactTable = cardWidth < 660
+            let isCompactTable = geo.size.width < 680
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: CCDesign.sectionSpacing) {
-                    speedTestCard
-                    topBandwidthCard(isCompact: isCompactTable)
-                    listeningPortsCard(isCompact: isCompactTable)
+                VStack(alignment: .leading, spacing: 0) {
+                    // 1. Live Throughput Summary & History (Primary)
+                    liveThroughputSection
+                        .padding(.horizontal, CCDesign.pagePadding)
+                        .padding(.vertical, 14)
+
+                    DotfilesDivider(theme: theme)
+
+                    // Keep the speed test reachable above long socket lists.
+                    secondarySpeedTestSection
+                        .padding(.horizontal, CCDesign.pagePadding)
+                        .padding(.vertical, 14)
+
+                    DotfilesDivider(theme: theme)
+
+                    // 2. Top Bandwidth Processes (Primary)
+                    topBandwidthSection(isCompact: isCompactTable)
+                        .padding(.top, 12)
+
+                    DotfilesDivider(theme: theme)
+
+                    // 3. Listening Ports & Active Sockets (Primary)
+                    listeningPortsSection(isCompact: isCompactTable)
+                        .padding(.top, 12)
+
+                    DotfilesDivider(theme: theme)
+
                 }
-                .padding(CCDesign.pagePadding)
             }
             .background(theme.bgColor)
         }
     }
 
-    // MARK: - Card 1: Detailed Speed Test
+    // MARK: - Section 1: Live Throughput & History
 
-    private var speedTestCard: some View {
-        let st = store.speedTest
-        let phaseSemantic: DotfilesSemanticColor = {
-            if st.isRunning { return .blue }
-            switch st.phase {
-            case .complete: return .green
-            case .stopped: return .yellow
-            case .failed: return .red
-            case .idle: return .neutral
-            default: return .blue
-            }
-        }()
-        let phaseIcon: String = {
-            if st.isRunning { return "speedometer" }
-            switch st.phase {
-            case .complete: return "checkmark.circle.fill"
-            case .stopped: return "pause.circle.fill"
-            case .failed: return "exclamationmark.triangle.fill"
-            default: return "circle"
-            }
-        }()
-
-        return DotfilesCardSurface(theme: theme) {
-            VStack(alignment: .leading, spacing: 12) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 10) {
-                        speedTestHeaderTitle(st: st, phaseSemantic: phaseSemantic, phaseIcon: phaseIcon)
-                        Spacer()
-                        speedTestActionButton(st: st)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        speedTestHeaderTitle(st: st, phaseSemantic: phaseSemantic, phaseIcon: phaseIcon)
-                        speedTestActionButton(st: st)
-                    }
+    private var liveThroughputSection: some View {
+        let net = store.telemetry.network
+        return VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    networkSummaryMetrics(net: net)
+                    Spacer(minLength: 8)
+                    throughputSeriesChips
                 }
-
-                // Progress bar (Canvas avoids nested GeometryReader overhead)
-                Canvas { ctx, size in
-                    let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height * 0.5, style: .continuous)
-                    ctx.fill(track, with: .color(theme.bg2Color))
-                    let frac = CGFloat(min(1.0, max(0.0, st.progress)))
-                    let fillW = size.width * frac
-                    if fillW > 0 {
-                        let fillColor = st.isRunning
-                            ? theme.accentChartStrokeColor
-                            : (st.phase == .complete ? theme.chartStrokeColor(for: .green) : theme.accentChartStrokeColor.opacity(0.45))
-                        let bar = Path(roundedRect: CGRect(x: 0, y: 0, width: fillW, height: size.height), cornerRadius: size.height * 0.5, style: .continuous)
-                        ctx.fill(bar, with: .color(fillColor))
-                    }
-                }
-                .frame(height: 6)
-
-                // 4 Responsive Metric Tiles
-                let downSub: String = {
-                    if st.isRunning {
-                        return String(format: "Test peak: %.1f Mbps", st.downloadPeakMbps)
-                    } else if let lastDown = st.downloadMbps, st.phase == .complete {
-                        return String(format: "Test: %.1f · Peak %.1f Mbps", lastDown, st.downloadPeakMbps)
-                    } else {
-                        return String(format: "Rolling peak: %.1f Mbps", store.netDownMbpsHistory.peak)
-                    }
-                }()
-                let upSub: String = {
-                    if st.isRunning {
-                        return String(format: "Test peak: %.1f Mbps", st.uploadPeakMbps)
-                    } else if let lastUp = st.uploadMbps, st.phase == .complete {
-                        return String(format: "Test: %.1f · Peak %.1f Mbps", lastUp, st.uploadPeakMbps)
-                    } else {
-                        return String(format: "Rolling peak: %.1f Mbps", store.netUpMbpsHistory.peak)
-                    }
-                }()
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 155, maximum: 280), spacing: 10, alignment: .top)],
-                    spacing: 10
-                ) {
-                    metricBox(
-                        title: "Download",
-                        dot: theme.chartStrokeColor(for: .aqua),
-                        value: ByteFormatters.mbps(store.telemetry.network.downMbps),
-                        sub: downSub
-                    )
-                    metricBox(
-                        title: "Upload",
-                        dot: theme.chartStrokeColor(for: .purple),
-                        value: ByteFormatters.mbps(store.telemetry.network.upMbps),
-                        sub: upSub
-                    )
-                    metricBox(
-                        title: "Latency (Ping)",
-                        dot: nil,
-                        value: st.baseRTTMs.map { String(format: "%.1f ms", $0) } ?? "— ms",
-                        sub: st.loadedRTTMs.map { String(format: "Loaded: %.1f ms", $0) } ?? "Loaded: — ms"
-                    )
-                    metricBox(
-                        title: "Responsiveness",
-                        dot: nil,
-                        value: st.responsivenessRPM.map { "\($0) RPM" } ?? "— RPM",
-                        sub: (st.downloadRPM != nil || st.uploadRPM != nil)
-                            ? "DL \(st.downloadRPM.map(String.init) ?? "—") · UL \(st.uploadRPM.map(String.init) ?? "—")"
-                            : "Idle / waiting"
-                    )
-                }
-                .frame(maxWidth: .infinity)
-
-                if let err = st.errorMessage {
-                    Text(err)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(theme.statusForegroundColor(for: .red))
-                }
-
-                HStack(spacing: 6) {
-                    Text("Throughput History")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.fgMutedColor)
-                    Spacer(minLength: 6)
-                    CCFilterChip(
-                        title: "Down",
-                        active: store.showDownSeries,
-                        tint: theme.aquaColor,
-                        activeForeground: theme.statusForegroundColor(for: .aqua),
-                        dotColor: theme.chartStrokeColor(for: .aqua),
-                        theme: theme
-                    ) {
-                        store.showDownSeries.toggle()
-                    }
-                    CCFilterChip(
-                        title: "Up",
-                        active: store.showUpSeries,
-                        tint: theme.purpleColor,
-                        activeForeground: theme.statusForegroundColor(for: .purple),
-                        dotColor: theme.chartStrokeColor(for: .purple),
-                        theme: theme
-                    ) {
-                        store.showUpSeries.toggle()
-                    }
-                }
-
-                NetworkThroughputChartView(
-                    downMbpsValues: store.netDownMbpsHistory.values,
-                    upMbpsValues: store.netUpMbpsHistory.values,
-                    timestamps: store.netDownMbpsHistory.timestamps,
-                    showDown: store.showDownSeries,
-                    showUp: store.showUpSeries,
-                    isPaused: !store.isLiveSampling,
-                    theme: theme
-                )
-                .frame(height: 188)
-
-                HStack {
-                    let ifaceLabel = st.interfaceName ?? store.telemetry.network.displayInterfaceBadge
-                    let endpointLabel = st.endpointName ?? "Apple networkQuality"
-                    Text("Interface: \(ifaceLabel) · Server: \(endpointLabel)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(theme.fgMutedColor)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(String(format: "Live: ↓ %.1f · ↑ %.1f Mbps", store.telemetry.network.downMbps, store.telemetry.network.upMbps))
-                        .font(.system(size: 11, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.fgOnBg1Color)
-                }
-                .padding(.top, 8)
-                .overlay(alignment: .top) {
-                    DotfilesDivider(theme: theme, subtle: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    networkSummaryMetrics(net: net)
+                    throughputSeriesChips
                 }
             }
+
+            NetworkThroughputChartView(
+                downMbpsValues: store.netDownMbpsHistory.values,
+                upMbpsValues: store.netUpMbpsHistory.values,
+                timestamps: store.netDownMbpsHistory.timestamps,
+                showDown: store.showDownSeries,
+                showUp: store.showUpSeries,
+                isPaused: !store.isLiveSampling,
+                theme: theme
+            )
+            .frame(height: 172)
         }
     }
 
-    private func speedTestHeaderTitle(
-        st: SpeedTestSnapshot,
-        phaseSemantic: DotfilesSemanticColor,
-        phaseIcon: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Text("Speed Test")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBg1Color)
-                CCStatusPill(st.phase.rawValue, semantic: phaseSemantic, systemImage: phaseIcon, theme: theme)
-                Text(st.lastRunTimestamp.map { "Last run: \($0)" } ?? "Last run: Not yet")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(theme.fgMutedColor)
-            }
-            Text("Live throughput, idle vs. loaded latency, and RPM responsiveness via Apple networkQuality")
-                .font(.system(size: 11))
-                .foregroundStyle(theme.fgMutedColor)
-        }
-    }
-
-    private func speedTestActionButton(st: SpeedTestSnapshot) -> some View {
-        CCActionButton(
-            title: st.isRunning ? "Stop Speed Test" : "Start Speed Test",
-            style: st.isRunning ? .destructive : .primary,
-            size: .regular,
-            dotColor: st.isRunning ? theme.statusForegroundColor(for: .red) : theme.onAccentColor,
-            theme: theme
-        ) {
-            store.toggleSpeedTest()
-        }
-    }
-
-    private func metricBox(title: String, dot: Color?, value: String, sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
+    private func networkSummaryMetrics(net: NetworkSample) -> some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(theme.chartStrokeColor(for: .aqua))
+                    .frame(width: 6.5, height: 6.5)
+                    .accessibilityHidden(true)
+                Text("Down")
                     .font(.system(size: 11))
                     .foregroundStyle(theme.fgMutedColor)
-                Spacer()
-                if let dot {
-                    Circle()
-                        .fill(dot)
-                        .frame(width: 6.5, height: 6.5)
-                        .accessibilityHidden(true)
-                }
+                Text(ByteFormatters.mbps(net.downMbps))
+                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.fgOnBgColor)
             }
-            Text(value)
-                .font(.system(size: 17, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(theme.fgOnBgColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(sub)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(theme.chartStrokeColor(for: .purple))
+                    .frame(width: 6.5, height: 6.5)
+                    .accessibilityHidden(true)
+                Text("Up")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.fgMutedColor)
+                Text(ByteFormatters.mbps(net.upMbps))
+                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.fgOnBgColor)
+            }
+
+            Text("\(net.displayInterfaceBadge) · \(store.sockets.count) sockets")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(theme.fgSubtleColor)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
         }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bgColor))
-        .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-        .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Card 2: Top Bandwidth Processes (Up & Down)
+    private var throughputSeriesChips: some View {
+        HStack(spacing: 6) {
+            CCFilterChip(
+                title: "Down",
+                active: store.showDownSeries,
+                tint: theme.aquaColor,
+                activeForeground: theme.statusForegroundColor(for: .aqua),
+                dotColor: theme.chartStrokeColor(for: .aqua),
+                theme: theme
+            ) {
+                store.showDownSeries.toggle()
+            }
+            CCFilterChip(
+                title: "Up",
+                active: store.showUpSeries,
+                tint: theme.purpleColor,
+                activeForeground: theme.statusForegroundColor(for: .purple),
+                dotColor: theme.chartStrokeColor(for: .purple),
+                theme: theme
+            ) {
+                store.showUpSeries.toggle()
+            }
+        }
+    }
 
-    private func topBandwidthCard(isCompact: Bool) -> some View {
+    // MARK: - Section 2: Top Bandwidth Processes (Primary)
+
+    private func topBandwidthSection(isCompact: Bool) -> some View {
         let list = store.topBandwidthProcesses
         let aggDown = list.reduce(0.0) { $0 + $1.downMbps }
         let aggUp = list.reduce(0.0) { $0 + $1.upMbps }
@@ -278,20 +153,17 @@ public struct NetworkView: View {
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack {
-                    bandwidthCardHeaderTitle(aggDown: aggDown, aggUp: aggUp)
+                    bandwidthHeaderTitle(aggDown: aggDown, aggUp: aggUp)
                     Spacer()
                     bandwidthSortChips
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    bandwidthCardHeaderTitle(aggDown: aggDown, aggUp: aggUp)
+                    bandwidthHeaderTitle(aggDown: aggDown, aggUp: aggUp)
                     bandwidthSortChips
                 }
             }
-            .padding(.horizontal, CCDesign.rowHorizontalPadding)
-            .padding(.vertical, 10)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.dividerColor).frame(height: 1)
-            }
+            .padding(.horizontal, CCDesign.pagePadding)
+            .padding(.bottom, 8)
 
             if list.isEmpty {
                 CCEmptyState(
@@ -303,16 +175,16 @@ public struct NetworkView: View {
                     action: store.searchQuery.isEmpty ? nil : { store.searchQuery = "" }
                 )
             } else {
-                CCTableHeaderRow(theme: theme, insideCard: true) {
-                    Text("Process").frame(minWidth: 80, maxWidth: .infinity, alignment: .leading)
+                CCTableHeaderRow(theme: theme) {
+                    Text("Process").frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
                     if !isCompact {
                         Text("PID").frame(width: 52, alignment: .trailing)
-                        Text("Interface").frame(width: 60, alignment: .leading)
+                        Text("Interface").frame(width: 58, alignment: .leading)
                     }
-                    Text("Download ↓").frame(width: isCompact ? 76 : 100, alignment: .trailing)
-                    Text("Upload ↑").frame(width: isCompact ? 76 : 100, alignment: .trailing)
+                    Text("Download ↓").frame(width: isCompact ? 76 : 98, alignment: .trailing)
+                    Text("Upload ↑").frame(width: isCompact ? 76 : 98, alignment: .trailing)
                     Text("Total").frame(width: isCompact ? 68 : 76, alignment: .trailing)
-                    Text("Actions").frame(width: isCompact ? 116 : 122, alignment: .trailing)
+                    Text("").frame(width: 68, alignment: .trailing)
                 }
 
                 LazyVStack(spacing: 0) {
@@ -324,6 +196,7 @@ public struct NetworkView: View {
                             isCompact: isCompact,
                             theme: theme,
                             onInspect: { store.inspectProcess(pid: proc.pid) },
+                            onViewLogs: { store.viewLogs(for: proc.name) },
                             onRequestKill: {
                                 store.requestSignal(pid: proc.pid, signal: SIGKILL, label: "SIGKILL", name: proc.name)
                             }
@@ -332,16 +205,13 @@ public struct NetworkView: View {
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).fill(theme.bg1Color))
-        .overlay(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous))
     }
 
-    private func bandwidthCardHeaderTitle(aggDown: Double, aggUp: Double) -> some View {
+    private func bandwidthHeaderTitle(aggDown: Double, aggUp: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Top Bandwidth Processes (Up & Down)")
+            Text("Top Bandwidth Processes")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnBgColor)
             Text(String(format: "Aggregate: ↓ %.1f · ↑ %.1f Mbps (via nettop)", aggDown, aggUp))
                 .font(.system(size: 11, design: .monospaced))
                 .monospacedDigit()
@@ -366,17 +236,17 @@ public struct NetworkView: View {
         }
     }
 
-    // MARK: - Card 3: Listening Ports & Active Sockets
+    // MARK: - Section 3: Listening Ports & Active Sockets (Primary)
 
-    private func listeningPortsCard(isCompact: Bool) -> some View {
+    private func listeningPortsSection(isCompact: Bool) -> some View {
         let list = store.filteredSockets
         return VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Listening Ports & Active Sockets")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Text("Local developer servers, databases, and active connections")
+                        .foregroundStyle(theme.fgOnBgColor)
+                    Text("Local servers, databases, and active TCP/UDP endpoints")
                         .font(.system(size: 11))
                         .foregroundStyle(theme.fgMutedColor)
                 }
@@ -385,11 +255,8 @@ public struct NetworkView: View {
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
             }
-            .padding(.horizontal, CCDesign.rowHorizontalPadding)
-            .padding(.vertical, 10)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(theme.dividerColor).frame(height: 1)
-            }
+            .padding(.horizontal, CCDesign.pagePadding)
+            .padding(.bottom, 8)
 
             if list.isEmpty {
                 CCEmptyState(
@@ -401,21 +268,21 @@ public struct NetworkView: View {
                     action: store.searchQuery.isEmpty ? nil : { store.searchQuery = "" }
                 )
             } else {
-                CCTableHeaderRow(theme: theme, insideCard: true) {
-                    Text("Endpoint").frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
+                CCTableHeaderRow(theme: theme) {
+                    Text("Endpoint").frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
                     if !isCompact {
                         Text("Proto").frame(width: 48, alignment: .leading)
                     }
-                    Text("State").frame(width: isCompact ? 94 : 102, alignment: .leading)
-                    Text("Process").frame(minWidth: 80, maxWidth: isCompact ? 110 : 130, alignment: .leading)
+                    Text("State").frame(width: isCompact ? 88 : 96, alignment: .leading)
+                    Text("Process").frame(minWidth: 80, maxWidth: isCompact ? 115 : 140, alignment: .leading)
                     if !isCompact {
                         Text("PID").frame(width: 52, alignment: .trailing)
                     }
-                    Text("Actions").frame(width: isCompact ? 150 : 158, alignment: .trailing)
+                    Text("").frame(width: 68, alignment: .trailing)
                 }
 
                 LazyVStack(spacing: 0) {
-                    ForEach(list.prefix(60)) { sock in
+                    ForEach(list) { sock in
                         let isProtected = store.isProtectedProcess(pid: sock.pid, fallbackName: sock.processName)
                         SocketRowView(
                             sock: sock,
@@ -423,6 +290,7 @@ public struct NetworkView: View {
                             isCompact: isCompact,
                             theme: theme,
                             onInspect: { store.inspectProcess(pid: sock.pid) },
+                            onViewLogs: { store.viewLogs(for: sock.processName) },
                             onRequestKill: {
                                 store.requestSignal(pid: sock.pid, signal: SIGKILL, label: "SIGKILL", name: sock.processName)
                             }
@@ -431,9 +299,136 @@ public struct NetworkView: View {
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).fill(theme.bg1Color))
-        .overlay(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: CCDesign.cardRadius, style: .continuous))
+    }
+
+    // MARK: - Section 4: Speed Test (Secondary Diagnostic Utility)
+
+    private var secondarySpeedTestSection: some View {
+        let st = store.speedTest
+        let isExpanded = store.speedTestExpanded
+        let phaseSemantic: DotfilesSemanticColor = {
+            if st.isRunning { return .blue }
+            switch st.phase {
+            case .complete: return .green
+            case .stopped: return .yellow
+            case .failed: return .red
+            default: return .neutral
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    store.speedTestExpanded.toggle()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .frame(width: 12)
+                            .accessibilityHidden(true)
+                        Text("Speed Test (networkQuality)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.fgOnBgColor)
+                        CCQuietStatusLabel(st.phase.rawValue, semantic: phaseSemantic, theme: theme)
+                        if let ts = st.lastRunTimestamp {
+                            Text("· \(ts)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(theme.fgSubtleColor)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 4))
+
+                Spacer(minLength: 8)
+
+                CCActionButton(
+                    title: st.isRunning ? "Stop Test" : "Run Speed Test",
+                    style: st.isRunning ? .destructive : .secondary,
+                    size: .compact,
+                    theme: theme
+                ) {
+                    store.speedTestExpanded = true
+                    store.toggleSpeedTest()
+                }
+            }
+
+            if isExpanded {
+                // Thin progress track
+                Canvas { ctx, size in
+                    let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height * 0.5, style: .continuous)
+                    ctx.fill(track, with: .color(theme.bg2Color))
+                    let frac = CGFloat(min(1.0, max(0.0, st.progress)))
+                    let fillW = size.width * frac
+                    if fillW > 0 {
+                        let fillColor = st.isRunning
+                            ? theme.accentChartStrokeColor
+                            : (st.phase == .complete ? theme.chartStrokeColor(for: .green) : theme.accentChartStrokeColor.opacity(0.45))
+                        let bar = Path(roundedRect: CGRect(x: 0, y: 0, width: fillW, height: size.height), cornerRadius: size.height * 0.5, style: .continuous)
+                        ctx.fill(bar, with: .color(fillColor))
+                    }
+                }
+                .frame(height: 4)
+
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 155, maximum: 280), spacing: 12, alignment: .top)],
+                    spacing: 8
+                ) {
+                    speedStat(
+                        title: "Download",
+                        value: st.downloadMbps.map { ByteFormatters.mbps($0) } ?? "—",
+                        sub: st.downloadPeakMbps > 0 ? String(format: "Peak %.1f Mbps", st.downloadPeakMbps) : "Not run yet"
+                    )
+                    speedStat(
+                        title: "Upload",
+                        value: st.uploadMbps.map { ByteFormatters.mbps($0) } ?? "—",
+                        sub: st.uploadPeakMbps > 0 ? String(format: "Peak %.1f Mbps", st.uploadPeakMbps) : "Not run yet"
+                    )
+                    speedStat(
+                        title: "Base Latency",
+                        value: st.baseRTTMs.map { String(format: "%.1f ms", $0) } ?? "—",
+                        sub: st.loadedRTTMs.map { String(format: "Loaded %.1f ms", $0) } ?? "Loaded —"
+                    )
+                    speedStat(
+                        title: "Responsiveness",
+                        value: st.responsivenessRPM.map { "\($0) RPM" } ?? "—",
+                        sub: (st.downloadRPM != nil || st.uploadRPM != nil)
+                            ? "DL \(st.downloadRPM.map(String.init) ?? "—") · UL \(st.uploadRPM.map(String.init) ?? "—")"
+                            : "Idle"
+                    )
+                }
+
+                if let err = st.errorMessage {
+                    Text(err)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.statusForegroundColor(for: .red))
+                }
+
+                let ifaceLabel = st.interfaceName ?? store.telemetry.network.displayInterfaceBadge
+                let endpointLabel = st.endpointName ?? "Apple networkQuality"
+                Text("Interface: \(ifaceLabel) · Endpoint: \(endpointLabel)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.fgSubtleColor)
+            }
+        }
+    }
+
+    private func speedStat(title: String, value: String, sub: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.fgMutedColor)
+            Text(value)
+                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.fgOnBgColor)
+            Text(sub)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.fgSubtleColor)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -446,6 +441,7 @@ private struct BandwidthRowView: View {
     let isCompact: Bool
     let theme: DotfilesThemePalette
     let onInspect: () -> Void
+    let onViewLogs: () -> Void
     let onRequestKill: () -> Void
 
     @StateObject private var hoverModel = DotfilesHoverModel()
@@ -453,11 +449,20 @@ private struct BandwidthRowView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(proc.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.fgOnBg1Color)
-                .lineLimit(1)
-                .frame(minWidth: 80, maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 7) {
+                ProcessAppIconView(
+                    bundleIdentifier: proc.bundleIdentifier,
+                    binaryPath: proc.binaryPath,
+                    category: proc.category,
+                    size: 15,
+                    theme: theme
+                )
+                Text(proc.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.fgOnBgColor)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
             if !isCompact {
                 Text("\(proc.pid)")
@@ -468,51 +473,42 @@ private struct BandwidthRowView: View {
                 Text(proc.interfaceName)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(theme.fgMutedColor)
-                    .frame(width: 60, alignment: .leading)
+                    .frame(width: 58, alignment: .leading)
             }
 
             bandwidthBarCell(value: proc.downMbps, maxValue: maxDown, color: theme.aquaColor)
-                .frame(width: isCompact ? 76 : 100, height: 20)
+                .frame(width: isCompact ? 76 : 98, height: 20)
 
             bandwidthBarCell(value: proc.upMbps, maxValue: maxUp, color: theme.purpleColor)
-                .frame(width: isCompact ? 76 : 100, height: 20)
+                .frame(width: isCompact ? 76 : 98, height: 20)
 
             Text(ByteFormatters.mbps(proc.totalMbps))
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnBgColor)
                 .frame(width: isCompact ? 68 : 76, alignment: .trailing)
 
-            HStack(spacing: isCompact ? 4 : 6) {
-                CCActionButton(
-                    title: "Inspect",
-                    style: .secondary,
-                    size: .compact,
-                    theme: theme,
-                    action: onInspect
-                )
+            Button("Inspect", action: onInspect)
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: hoverModel.isHovered))
+                .frame(width: 68, alignment: .trailing)
                 .accessibilityLabel("Inspect \(proc.name), PID \(proc.pid)")
-
-                CCActionButton(
-                    title: "Kill",
-                    style: .destructive,
-                    size: .compact,
-                    isDisabled: proc.isProtected,
-                    theme: theme,
-                    action: onRequestKill
-                )
-                .accessibilityLabel("Force kill \(proc.name), PID \(proc.pid)")
-                .help(proc.isProtected ? "Protected system process" : "Confirm force kill (SIGKILL) for \(proc.name)")
-            }
-            .frame(width: isCompact ? 116 : 122, alignment: .trailing)
         }
         .padding(.horizontal, CCDesign.rowHorizontalPadding)
-        .frame(height: 34)
-        .background(hoverModel.isHovered ? theme.cardRowHoverColor : Color.clear)
+        .frame(height: 32)
+        .background(hoverModel.isHovered ? theme.rowHoverColor : Color.clear)
         .overlay(alignment: .bottom) {
             DotfilesDivider(theme: theme, subtle: true)
         }
         .contentShape(Rectangle())
+        .onTapGesture(perform: onInspect)
+        .contextMenu {
+            Button("Inspect Process", action: onInspect)
+            Button("View Logs", action: onViewLogs)
+            if !proc.isProtected {
+                Divider()
+                Button("Force Kill (SIGKILL)", role: .destructive, action: onRequestKill)
+            }
+        }
         .animation(
             DotfilesMotion.animation(.easeOut(duration: DotfilesMotion.quickDuration), reduceMotion: reduceMotion),
             value: hoverModel.isHovered
@@ -527,12 +523,12 @@ private struct BandwidthRowView: View {
                 let w = size.width * CGFloat(frac)
                 guard w > 0 else { return }
                 let rect = CGRect(x: size.width - w, y: 0, width: w, height: size.height)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: 3, style: .continuous), with: .color(color.opacity(0.22)))
+                ctx.fill(Path(roundedRect: rect, cornerRadius: 3, style: .continuous), with: .color(color.opacity(0.20)))
             }
             Text(ByteFormatters.mbps(value))
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnBgColor)
                 .padding(.horizontal, 5)
         }
     }
@@ -544,6 +540,7 @@ private struct SocketRowView: View {
     let isCompact: Bool
     let theme: DotfilesThemePalette
     let onInspect: () -> Void
+    let onViewLogs: () -> Void
     let onRequestKill: () -> Void
 
     @StateObject private var hoverModel = DotfilesHoverModel()
@@ -551,14 +548,13 @@ private struct SocketRowView: View {
 
     var body: some View {
         let stateSemantic: DotfilesSemanticColor = sock.state == "LISTEN" ? .green : (sock.state == "ACTIVE" ? .aqua : .blue)
-        let stateIcon: String = sock.state == "LISTEN" ? "dot.radiowaves.left.and.right" : (sock.state == "ACTIVE" ? "bolt.fill" : "link")
 
         HStack(spacing: 8) {
             Text(sock.endpoint)
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnBgColor)
                 .lineLimit(1)
-                .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
 
             if !isCompact {
                 Text(sock.proto)
@@ -567,14 +563,14 @@ private struct SocketRowView: View {
                     .frame(width: 48, alignment: .leading)
             }
 
-            CCStatusPill(sock.state, semantic: stateSemantic, systemImage: stateIcon, theme: theme)
-                .frame(width: isCompact ? 94 : 102, alignment: .leading)
+            CCQuietStatusLabel(sock.state, semantic: stateSemantic, monospaced: true, theme: theme)
+                .frame(width: isCompact ? 88 : 96, alignment: .leading)
 
             Text(sock.processName)
                 .font(.system(size: 12))
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnBgColor)
                 .lineLimit(1)
-                .frame(minWidth: 80, maxWidth: isCompact ? 110 : 130, alignment: .leading)
+                .frame(minWidth: 80, maxWidth: isCompact ? 115 : 140, alignment: .leading)
 
             if !isCompact {
                 Text("\(sock.pid)")
@@ -583,36 +579,27 @@ private struct SocketRowView: View {
                     .frame(width: 52, alignment: .trailing)
             }
 
-            HStack(spacing: isCompact ? 4 : 6) {
-                CCActionButton(
-                    title: "Inspect",
-                    style: .secondary,
-                    size: .compact,
-                    theme: theme,
-                    action: onInspect
-                )
+            Button("Inspect", action: onInspect)
+                .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: hoverModel.isHovered))
+                .frame(width: 68, alignment: .trailing)
                 .accessibilityLabel("Inspect \(sock.processName), PID \(sock.pid)")
-
-                CCActionButton(
-                    title: "Kill Owner",
-                    style: .destructive,
-                    size: .compact,
-                    isDisabled: isProtected,
-                    theme: theme,
-                    action: onRequestKill
-                )
-                .accessibilityLabel("Force kill owner \(sock.processName), PID \(sock.pid) for \(sock.endpoint)")
-                .help(isProtected ? "Protected system process" : "Confirm force kill (SIGKILL) for \(sock.processName) (PID \(sock.pid))")
-            }
-            .frame(width: isCompact ? 150 : 158, alignment: .trailing)
         }
         .padding(.horizontal, CCDesign.rowHorizontalPadding)
-        .frame(height: 34)
-        .background(hoverModel.isHovered ? theme.cardRowHoverColor : Color.clear)
+        .frame(height: 32)
+        .background(hoverModel.isHovered ? theme.rowHoverColor : Color.clear)
         .overlay(alignment: .bottom) {
             DotfilesDivider(theme: theme, subtle: true)
         }
         .contentShape(Rectangle())
+        .onTapGesture(perform: onInspect)
+        .contextMenu {
+            Button("Inspect Process", action: onInspect)
+            Button("View Logs", action: onViewLogs)
+            if !isProtected {
+                Divider()
+                Button("Force Kill Owner (SIGKILL)", role: .destructive, action: onRequestKill)
+            }
+        }
         .animation(
             DotfilesMotion.animation(.easeOut(duration: DotfilesMotion.quickDuration), reduceMotion: reduceMotion),
             value: hoverModel.isHovered
