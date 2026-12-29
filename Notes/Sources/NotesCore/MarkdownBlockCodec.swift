@@ -64,6 +64,13 @@ public enum MarkdownBlockCodec {
                 continue
             }
 
+            // Embedded local image strictly under assets/<single-segment>.<supportedImageExt>
+            if let image = parseImageLine(trimmed) {
+                blocks.append(MarkdownBlock(kind: .image(alt: image.alt, relativePath: image.path)))
+                index += 1
+                continue
+            }
+
             // Headings H1–H3
             if let heading = parseHeading(line) {
                 blocks.append(MarkdownBlock(kind: .heading(level: heading.level, parseInline(heading.content))))
@@ -187,6 +194,7 @@ public enum MarkdownBlockCodec {
                     || nextTrim.hasPrefix("```")
                     || isDivider(nextTrim)
                     || parseDiagramLine(nextTrim) != nil
+                    || parseImageLine(nextTrim) != nil
                     || parseHeading(nextLine) != nil
                     || isHTMLBlockStart(nextTrim)
                     || isFootnoteDefinition(nextTrim)
@@ -324,6 +332,10 @@ public enum MarkdownBlockCodec {
 
             case let .diagram(title, relativePath):
                 chunks.append("![\(title)](\(relativePath))")
+                i += 1
+
+            case let .image(alt, relativePath):
+                chunks.append("![\(alt)](\(relativePath))")
                 i += 1
 
             case let .rawMarkdown(raw):
@@ -480,33 +492,71 @@ public enum MarkdownBlockCodec {
         return out
     }
 
-    // MARK: - Diagram Link Helpers
+    // MARK: - Diagram & Inline Asset Link Helpers
 
     public static func isSafeAssetRelativePath(_ path: String) -> Bool {
+        guard let file = safeAssetsFileName(from: path) else { return false }
+        return file.lowercased().hasSuffix(".diagram.json")
+            && file.count > ".diagram.json".count
+    }
+
+    public static func isSafeImageRelativePath(_ path: String) -> Bool {
+        guard let file = safeAssetsFileName(from: path) else { return false }
+        let ext = URL(fileURLWithPath: file).pathExtension
+        guard let normalized = NotesLibraryStore.normalizedImageExtension(ext) else {
+            return false
+        }
+        let stemCount = file.count - (normalized.count + 1)
+        return stemCount > 0
+    }
+
+    public static func isSafeInlineAssetRelativePath(_ path: String) -> Bool {
+        isSafeAssetRelativePath(path) || isSafeImageRelativePath(path)
+    }
+
+    private static func safeAssetsFileName(from path: String) -> String? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !trimmed.hasPrefix("/"),
               !trimmed.contains("\\"),
               !trimmed.contains("\0") else {
-            return false
+            return nil
         }
         let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2,
               parts[0] == "assets" else {
-            return false
+            return nil
         }
         let file = String(parts[1])
         guard !file.isEmpty,
               file != ".",
               file != "..",
-              !file.hasPrefix("."),
-              file.lowercased().hasSuffix(".diagram.json") else {
-            return false
+              !file.hasPrefix(".") else {
+            return nil
         }
-        return true
+        return file
     }
 
     public static func referencedDiagramRelativePaths(in markdown: String) -> [String] {
+        referencedAssetPaths(in: markdown, matcher: parseDiagramLine)
+    }
+
+    public static func referencedInlineAssetRelativePaths(in markdown: String) -> [String] {
+        referencedAssetPaths(in: markdown, matcher: parseInlineAssetLine)
+    }
+
+    public static func rewritingDiagramLink(in markdown: String, from oldPath: String, to newPath: String) -> String {
+        rewritingAssetLink(in: markdown, from: oldPath, to: newPath, matcher: parseDiagramLine)
+    }
+
+    public static func rewritingInlineAssetLink(in markdown: String, from oldPath: String, to newPath: String) -> String {
+        rewritingAssetLink(in: markdown, from: oldPath, to: newPath, matcher: parseInlineAssetLine)
+    }
+
+    private static func referencedAssetPaths(
+        in markdown: String,
+        matcher: (String) -> (title: String, path: String)?
+    ) -> [String] {
         var results: [String] = []
         var seen: Set<String> = []
         var inFence = false
@@ -518,16 +568,21 @@ public enum MarkdownBlockCodec {
                 continue
             }
             if inFence { continue }
-            if let diagram = parseDiagramLine(trimmed),
-               !seen.contains(diagram.path) {
-                seen.insert(diagram.path)
-                results.append(diagram.path)
+            if let asset = matcher(trimmed),
+               !seen.contains(asset.path) {
+                seen.insert(asset.path)
+                results.append(asset.path)
             }
         }
         return results
     }
 
-    public static func rewritingDiagramLink(in markdown: String, from oldPath: String, to newPath: String) -> String {
+    private static func rewritingAssetLink(
+        in markdown: String,
+        from oldPath: String,
+        to newPath: String,
+        matcher: (String) -> (title: String, path: String)?
+    ) -> String {
         let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var inFence = false
@@ -538,10 +593,10 @@ public enum MarkdownBlockCodec {
                 return line
             }
             if inFence { return line }
-            guard let diagram = parseDiagramLine(trimmed), diagram.path == oldPath else {
+            guard let asset = matcher(trimmed), asset.path == oldPath else {
                 return line
             }
-            return "![\(diagram.title)](\(newPath))"
+            return "![\(asset.title)](\(newPath))"
         }.joined(separator: "\n")
     }
 
@@ -556,20 +611,41 @@ public enum MarkdownBlockCodec {
             || chars.allSatisfy { $0 == "_" }
     }
 
-    private static func parseDiagramLine(_ trimmed: String) -> (title: String, path: String)? {
+    private static func parseMarkdownImageSyntax(_ trimmed: String) -> (alt: String, path: String)? {
         guard trimmed.hasPrefix("!["),
               let midRange = trimmed.range(of: "]("),
               trimmed.hasSuffix(")") else {
             return nil
         }
-        let titleStart = trimmed.index(trimmed.startIndex, offsetBy: 2)
-        let title = String(trimmed[titleStart..<midRange.lowerBound])
+        let altStart = trimmed.index(trimmed.startIndex, offsetBy: 2)
+        let alt = String(trimmed[altStart..<midRange.lowerBound])
         let pathEnd = trimmed.index(before: trimmed.endIndex)
         let path = String(trimmed[midRange.upperBound..<pathEnd])
-        guard isSafeAssetRelativePath(path) else {
+        return (alt, path)
+    }
+
+    private static func parseDiagramLine(_ trimmed: String) -> (title: String, path: String)? {
+        guard let parsed = parseMarkdownImageSyntax(trimmed),
+              isSafeAssetRelativePath(parsed.path) else {
             return nil
         }
-        return (title, path)
+        return (parsed.alt, parsed.path)
+    }
+
+    private static func parseImageLine(_ trimmed: String) -> (alt: String, path: String)? {
+        guard let parsed = parseMarkdownImageSyntax(trimmed),
+              isSafeImageRelativePath(parsed.path) else {
+            return nil
+        }
+        return (parsed.alt, parsed.path)
+    }
+
+    private static func parseInlineAssetLine(_ trimmed: String) -> (title: String, path: String)? {
+        guard let parsed = parseMarkdownImageSyntax(trimmed),
+              isSafeInlineAssetRelativePath(parsed.path) else {
+            return nil
+        }
+        return (parsed.alt, parsed.path)
     }
 
     private static func parseHeading(_ line: String) -> (level: Int, content: String)? {

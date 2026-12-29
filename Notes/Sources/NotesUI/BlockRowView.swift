@@ -419,6 +419,9 @@ public struct BlockRowView: View {
                     .padding(10)
             }
 
+        case let .image(_, relativePath):
+            Text(relativePath)
+
         case let .rawMarkdown(raw):
             VStack(alignment: .leading, spacing: 6) {
                 Button {

@@ -225,4 +225,28 @@ struct ReviewFixRegressionTests {
         #expect(matches == [doc.blocks[0].id, doc.blocks[2].id])
         #expect(PageEditorViewModel.matchingBlockIDs(in: doc, query: "   ").isEmpty)
     }
+
+    @Test("Path traversal and unsupported image extensions stay rawMarkdown")
+    func testPathTraversalImageLinksRejected() {
+        let md = """
+        ![Escape](../secret.png)
+
+        ![Abs](/tmp/outside.png)
+
+        ![Nested](assets/sub/bad.png)
+
+        ![Hidden](assets/.hidden.png)
+
+        ![BadExt](assets/script.svg)
+
+        ![Valid](assets/good.heic)
+        """
+        let doc = MarkdownBlockCodec.parse(md, pageTitle: "SafeImg")
+        let images = doc.blocks.compactMap { b -> String? in
+            if case let .image(_, rel) = b.kind { return rel }
+            return nil
+        }
+        #expect(images == ["assets/good.heic"])
+        #expect(MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: md) == ["assets/good.heic"])
+    }
 }

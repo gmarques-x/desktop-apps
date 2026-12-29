@@ -58,13 +58,14 @@ public enum MarkdownBlockKind: Equatable, Codable, Sendable {
     case codeBlock(language: String, code: String)
     case divider
     case diagram(title: String, relativePath: String)
+    case image(alt: String, relativePath: String)
     case rawMarkdown(String)
 
     public var isTextEditable: Bool {
         switch self {
         case .paragraph, .heading, .bulletItem, .numberedItem, .checklistItem, .quote, .callout:
             return true
-        case .codeBlock, .divider, .diagram, .rawMarkdown:
+        case .codeBlock, .divider, .diagram, .image, .rawMarkdown:
             return false
         }
     }
@@ -85,6 +86,8 @@ public enum MarkdownBlockKind: Equatable, Codable, Sendable {
             return ""
         case let .diagram(title, _):
             return title
+        case let .image(alt, _):
+            return alt
         case let .rawMarkdown(raw):
             return raw
         }

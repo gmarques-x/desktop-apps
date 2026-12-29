@@ -27,6 +27,19 @@ public final class NotesLibraryStore: @unchecked Sendable {
     public static let metaFileName = ".notes-meta.json"
     public static let assetsFolderName = "assets"
     public static let diagramExtension = ".diagram.json"
+    public static let supportedImageExtensions: [String] = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "tif", "bmp"
+    ]
+
+    public static func normalizedImageExtension(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = trimmed.hasPrefix(".") ? String(trimmed.dropFirst()) : trimmed
+        let lower = stripped.lowercased()
+        guard !lower.isEmpty, supportedImageExtensions.contains(lower) else {
+            return nil
+        }
+        return lower
+    }
 
     public let rootURL: URL
     private let fileManager: FileManager

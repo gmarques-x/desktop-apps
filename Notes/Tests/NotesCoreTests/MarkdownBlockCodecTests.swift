@@ -159,6 +159,71 @@ struct MarkdownBlockCodecTests {
         #expect(rewritten.contains("![B](assets/b.diagram.json)"))
     }
 
+    @Test("Round-trip inline image blocks under assets/ while preserving non-assets links as rawMarkdown")
+    func testInlineImageRoundTripAndFiltering() {
+        let md = """
+        Intro paragraph.
+
+        ![Screenshot](assets/shot-1.png)
+
+        ![](assets/photo.JPG)
+
+        ![External](https://example.com/a.png)
+
+        ![Outside](images/cat.png)
+
+        ![Diagram](assets/flow.diagram.json)
+        """
+
+        let doc = MarkdownBlockCodec.parse(md, pageTitle: "Images")
+        #expect(doc.blocks.contains { $0.kind == .image(alt: "Screenshot", relativePath: "assets/shot-1.png") })
+        #expect(doc.blocks.contains { $0.kind == .image(alt: "", relativePath: "assets/photo.JPG") })
+        #expect(doc.blocks.contains { $0.kind == .diagram(title: "Diagram", relativePath: "assets/flow.diagram.json") })
+        #expect(doc.blocks.contains { $0.kind == .rawMarkdown("![External](https://example.com/a.png)") })
+        #expect(doc.blocks.contains { $0.kind == .rawMarkdown("![Outside](images/cat.png)") })
+
+        let imageBlock = MarkdownBlockKind.image(alt: "Hero", relativePath: "assets/hero.webp")
+        #expect(imageBlock.isTextEditable == false)
+        #expect(imageBlock.plainText == "Hero")
+
+        let serialized = MarkdownBlockCodec.serialize(doc)
+        let reparsed = MarkdownBlockCodec.parse(serialized, pageTitle: "Images")
+        #expect(reparsed.blocks.map(\.kind) == doc.blocks.map(\.kind))
+    }
+
+    @Test("Inline asset reference helpers extract and rewrite both diagrams and images outside code fences")
+    func testInlineAssetReferenceHelpers() {
+        let md = """
+        ```markdown
+        ![FencedImg](assets/fenced.png)
+        ![FencedDiag](assets/fenced.diagram.json)
+        ```
+
+        ![Shot](assets/shot.png)
+
+        ![Flow](assets/flow.diagram.json)
+
+        ![Dup](assets/shot.png)
+        """
+        #expect(MarkdownBlockCodec.referencedInlineAssetRelativePaths(in: md) == [
+            "assets/shot.png",
+            "assets/flow.diagram.json"
+        ])
+        #expect(MarkdownBlockCodec.referencedDiagramRelativePaths(in: md) == [
+            "assets/flow.diagram.json"
+        ])
+
+        let rewritten = MarkdownBlockCodec.rewritingInlineAssetLink(
+            in: md,
+            from: "assets/shot.png",
+            to: "assets/shot-copy.png"
+        )
+        #expect(rewritten.contains("![FencedImg](assets/fenced.png)"))
+        #expect(rewritten.contains("![Shot](assets/shot-copy.png)"))
+        #expect(rewritten.contains("![Dup](assets/shot-copy.png)"))
+        #expect(rewritten.contains("![Flow](assets/flow.diagram.json)"))
+    }
+
     @Test("PageUndoStack coalescing, branching, and limit")
     func testPageUndoStackCoalescingAndBranching() {
         let d0 = MarkdownDocument(title: "Doc", blocks: [MarkdownBlock(kind: .paragraph([InlineSpan(text: "")]))])
