@@ -106,10 +106,10 @@ func renderAppIcon(size: Int) -> NSBitmapImageRep {
     cg.setFillColor(rgba(0x2B6A9E).cgColor)
     cg.fill(tileRect)
 
-    // 45-degree flat cast shadow
+    // 45-degree flat cast shadow (anchored to lower-left curve 45-degree tangent)
     let shadowPath = CGMutablePath()
     shadowPath.addLines(between: [
-        pt(50, 21), pt(74, 31), pt(106, 63), pt(68, 105), pt(31, 68), pt(27, 54)
+        pt(50, 21), pt(74, 31), pt(106, 63), pt(68.52, 104.93), pt(33.52, 69.93), pt(27, 54)
     ])
     shadowPath.closeSubpath()
     cg.addPath(shadowPath)
