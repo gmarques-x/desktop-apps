@@ -125,7 +125,7 @@ public final class NotesAppDelegate: NSObject, NSApplicationDelegate {
             editTrailingItems: [findItem, quickOpen],
             trailingMenus: [formatMenuItem, viewMenuItem]
         )
-        // Route Undo / Redo through NotesAppDelegate so diagram and page undo stacks work consistently.
+        // Route Undo / Redo / Paste through NotesAppDelegate so diagram, page undo, and image paste work consistently.
         if let editMenu = menu.items.first(where: { $0.submenu?.title == "Edit" })?.submenu {
             for item in editMenu.items {
                 if item.title == "Undo" {
@@ -133,6 +133,9 @@ public final class NotesAppDelegate: NSObject, NSApplicationDelegate {
                     item.target = self
                 } else if item.title == "Redo" {
                     item.action = #selector(handleRedo)
+                    item.target = self
+                } else if item.title == "Paste" {
+                    item.action = #selector(handlePaste)
                     item.target = self
                 }
             }
@@ -163,6 +166,22 @@ public final class NotesAppDelegate: NSObject, NSApplicationDelegate {
         } else if case .page = store.activeMode {
             store.redoActivePage()
         }
+    }
+
+    @objc private func handlePaste() {
+        if let textView = NSApp.keyWindow?.firstResponder as? NSTextView {
+            textView.paste(nil)
+            return
+        }
+        if let store,
+           case .page = store.activeMode,
+           store.inlinePrompt == nil,
+           store.pendingMove == nil,
+           store.pendingDelete == nil,
+           store.activePagePasteImageAction?() == true {
+            return
+        }
+        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
     }
 
     @objc private func handleNewPage() { store?.createPageInActiveContext() }

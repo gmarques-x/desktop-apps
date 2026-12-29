@@ -105,6 +105,7 @@ public final class NotesWorkspaceStore {
     @ObservationIgnored public var activePageFormatAction: ((InlineStyle) -> Void)?
     @ObservationIgnored public var activePageLinkAction: (() -> Void)?
     @ObservationIgnored public var activePageCommitTitleAction: (() -> Void)?
+    @ObservationIgnored public var activePagePasteImageAction: (() -> Bool)?
     @ObservationIgnored public var activeDiagramMaximizeRequest: (() -> Void)?
 
     @ObservationIgnored public private(set) var activePageUndoStack: PageUndoStack?

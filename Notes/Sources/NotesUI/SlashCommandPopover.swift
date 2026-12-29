@@ -21,6 +21,7 @@ public struct SlashCommandItem: Identifiable, Equatable, Sendable {
         SlashCommandItem(id: "callout", title: "Callout", subtitle: "Info / tip note card", systemImage: "info.circle", keywords: ["callout", "note", "tip", "warning"], semantic: .aqua),
         SlashCommandItem(id: "code", title: "Code Block", subtitle: "Monospace code snippet", systemImage: "chevron.left.forwardslash.chevron.right", keywords: ["code", "snippet", "fence"], semantic: .orange),
         SlashCommandItem(id: "divider", title: "Divider", subtitle: "Horizontal rule", systemImage: "minus", keywords: ["divider", "line", "rule", "hr"], semantic: .neutral),
+        SlashCommandItem(id: "image", title: "Image", subtitle: "Insert image from disk", systemImage: "photo", keywords: ["image", "photo", "picture", "png", "jpg", "screenshot", "img"], semantic: .green),
         SlashCommandItem(id: "diagram", title: "Diagram", subtitle: "Inline shapes & connectors", systemImage: "point.3.connected.trianglepath.dotted", keywords: ["diagram", "chart", "flow", "draw", "shapes"], semantic: .aqua)
     ]
 

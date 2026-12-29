@@ -278,6 +278,7 @@ public struct InlineRichTextView: NSViewRepresentable {
     public let onMoveFocusLeft: () -> Void
     public let onMoveFocusRight: () -> Void
     public let onIndentChange: (Int) -> Void
+    public let onPasteImages: ([PastedImageSource]) -> Void
     public let onUndo: () -> Void
     public let onRedo: () -> Void
 
@@ -306,6 +307,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         onMoveFocusLeft: @escaping () -> Void = {},
         onMoveFocusRight: @escaping () -> Void = {},
         onIndentChange: @escaping (Int) -> Void,
+        onPasteImages: @escaping ([PastedImageSource]) -> Void = { _ in },
         onUndo: @escaping () -> Void,
         onRedo: @escaping () -> Void
     ) {
@@ -333,6 +335,7 @@ public struct InlineRichTextView: NSViewRepresentable {
         self.onMoveFocusLeft = onMoveFocusLeft
         self.onMoveFocusRight = onMoveFocusRight
         self.onIndentChange = onIndentChange
+        self.onPasteImages = onPasteImages
         self.onUndo = onUndo
         self.onRedo = onRedo
     }
@@ -794,6 +797,11 @@ public final class BlockNSTextView: NSTextView {
     }
 
     public override func paste(_ sender: Any?) {
+        let images = NotesImagePasteboard.extractImages()
+        if !images.isEmpty {
+            coordinator?.parent.onPasteImages(images)
+            return
+        }
         guard let raw = NSPasteboard.general.string(forType: .string) else {
             super.pasteAsPlainText(sender)
             return

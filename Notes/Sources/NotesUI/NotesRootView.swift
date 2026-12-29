@@ -162,11 +162,11 @@ public struct NotesRootView: View {
             return "This permanently removes the chapter and its \(pending.childCount) item(s) from disk."
         case .page:
             if pending.exclusiveAssetCount > 0 && pending.sharedAssetCount > 0 {
-                return "Removes this page and \(pending.exclusiveAssetCount) exclusive diagram(s). \(pending.sharedAssetCount) shared diagram(s) will be kept."
+                return "Removes this page and \(pending.exclusiveAssetCount) exclusive asset(s). \(pending.sharedAssetCount) shared asset(s) will be kept."
             } else if pending.exclusiveAssetCount > 0 {
-                return "Removes this page and its \(pending.exclusiveAssetCount) embedded diagram(s)."
+                return "Removes this page and its \(pending.exclusiveAssetCount) embedded asset(s)."
             } else if pending.sharedAssetCount > 0 {
-                return "Removes this page. \(pending.sharedAssetCount) shared diagram(s) referenced by other pages will be kept."
+                return "Removes this page. \(pending.sharedAssetCount) shared asset(s) referenced by other pages will be kept."
             }
             return "This permanently deletes the page from disk."
         case .standaloneDiagram:

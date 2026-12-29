@@ -23,6 +23,7 @@ public final class PageEditorViewModel {
     public var linkTargetBlockID: UUID?
     public var linkTargetRange: NSRange = NSRange(location: 0, length: 0)
     public var findMatchIndex: Int = 0
+    public var lightboxImage: (url: URL, alt: String)?
 
     public init() {}
 
@@ -31,6 +32,50 @@ public final class PageEditorViewModel {
         focusedBlockID = blockID
         focusCaretTarget = caret
         focusRequestToken &+= 1
+    }
+
+    public static func insertingImageBlocks(
+        _ imageBlocks: [MarkdownBlock],
+        into document: MarkdownDocument,
+        targetBlockID: UUID?,
+        forceReplaceTarget: Bool = false
+    ) -> (document: MarkdownDocument, focusBlockID: UUID) {
+        var updated = document
+        guard !imageBlocks.isEmpty else {
+            let fallback = targetBlockID ?? updated.blocks.last?.id ?? UUID()
+            return (updated, fallback)
+        }
+
+        let trailingParagraph = MarkdownBlock(kind: .paragraph([]))
+
+        if let targetBlockID,
+           let idx = updated.blocks.firstIndex(where: { $0.id == targetBlockID }) {
+            let isEmptyParagraph: Bool = {
+                if case let .paragraph(spans) = updated.blocks[idx].kind {
+                    return spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                return false
+            }()
+
+            if forceReplaceTarget || isEmptyParagraph {
+                updated.blocks.remove(at: idx)
+                updated.blocks.insert(contentsOf: imageBlocks, at: idx)
+                updated.blocks.insert(trailingParagraph, at: idx + imageBlocks.count)
+            } else {
+                updated.blocks.insert(contentsOf: imageBlocks, at: idx + 1)
+                updated.blocks.insert(trailingParagraph, at: idx + 1 + imageBlocks.count)
+            }
+            return (updated, trailingParagraph.id)
+        }
+
+        if let last = updated.blocks.last,
+           case let .paragraph(spans) = last.kind,
+           spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            updated.blocks.removeLast()
+        }
+        updated.blocks.append(contentsOf: imageBlocks)
+        updated.blocks.append(trailingParagraph)
+        return (updated, trailingParagraph.id)
     }
 
     public static func matchingBlockIDs(in document: MarkdownDocument, query: String) -> [UUID] {
@@ -53,6 +98,7 @@ public final class PageEditorViewModel {
             slashQuery = nil
             slashBlockID = nil
             linkPromptVisible = false
+            lightboxImage = nil
         } else if titleDraft != title {
             titleDraft = title
         }
@@ -346,6 +392,20 @@ public struct PageEditorView: View {
                                     onMaximizeDiagram: { diagURL, diagTitle in
                                         store.openMaximizedDiagram(url: diagURL, title: diagTitle, returnToPageURL: pageURL)
                                     },
+                                    onPasteImages: { sources in
+                                        _ = insertImages(sources, targetBlockID: block.id)
+                                    },
+                                    onZoomImage: { imageURL, alt in
+                                        vm.lightboxImage = (url: imageURL, alt: alt)
+                                    },
+                                    onCopyImage: { imageURL in
+                                        if NotesImagePasteboard.copyImage(at: imageURL) {
+                                            store.showToast("Copied image")
+                                        }
+                                    },
+                                    onDropImageURLs: { urls in
+                                        insertImages(urls.map { .fileURL($0) }, targetBlockID: block.id)
+                                    },
                                     onUndo: { store.undoActivePage() },
                                     onRedo: { store.redoActivePage() },
                                     onStartDrag: {
@@ -373,12 +433,17 @@ public struct PageEditorView: View {
                             .id(block.id)
                         }
 
-                        // Clickable trailing blank area to append a new paragraph seamlessly
+                        // Clickable trailing blank area to append a new paragraph seamlessly or drop images
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: 180)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 appendEmptyParagraph()
+                            }
+                            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                                BlockRowView.loadDroppedImageURLs(from: providers) { urls in
+                                    _ = insertImages(urls.map { .fileURL($0) }, targetBlockID: nil)
+                                }
                             }
                     }
                     .frame(maxWidth: 760, alignment: .leading)
@@ -407,6 +472,26 @@ public struct PageEditorView: View {
                 if vm.linkPromptVisible {
                     linkPromptModal
                         .zIndex(30)
+                }
+
+                if let lightbox = vm.lightboxImage {
+                    ImageLightboxView(
+                        fileURL: lightbox.url,
+                        alt: lightbox.alt,
+                        theme: theme,
+                        onCopy: {
+                            if NotesImagePasteboard.copyImage(at: lightbox.url) {
+                                store.showToast("Copied image")
+                            }
+                        },
+                        onReveal: {
+                            store.revealInFinder(lightbox.url)
+                        },
+                        onDismiss: {
+                            vm.lightboxImage = nil
+                        }
+                    )
+                    .zIndex(40)
                 }
             }
         }
@@ -510,12 +595,22 @@ public struct PageEditorView: View {
         store.activePageCommitTitleAction = {
             commitTitleRename()
         }
+        store.activePagePasteImageAction = {
+            guard store.selectedEntry?.url == pageURL,
+                  !vm.linkPromptVisible,
+                  vm.lightboxImage == nil else {
+                return false
+            }
+            let images = NotesImagePasteboard.extractImages()
+            guard !images.isEmpty else { return false }
+            return insertImages(images, targetBlockID: vm.focusedBlockID)
+        }
         store.activeDiagramMaximizeRequest = {
             guard let doc = store.activeDocument else { return }
             let chapterURL = pageURL.deletingLastPathComponent()
             for block in doc.blocks {
                 if case let .diagram(title, rel) = block.kind,
-                   let url = NotesLibraryStore.validatedInlineAssetURL(relativePath: rel, inChapter: chapterURL) {
+                   let url = NotesLibraryStore.validatedInlineDiagramURL(relativePath: rel, inChapter: chapterURL) {
                     store.openMaximizedDiagram(url: url, title: title.isEmpty ? "Diagram" : title, returnToPageURL: pageURL)
                     return
                 }
@@ -573,6 +668,11 @@ public struct PageEditorView: View {
         vm.slashBlockID = nil
         guard var doc = store.activeDocument,
               let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) else { return }
+
+        if item.id == "image" {
+            presentImagePicker(forBlockID: blockID)
+            return
+        }
 
         if item.id == "diagram" {
             do {
@@ -801,6 +901,96 @@ public struct PageEditorView: View {
         let updated = PageEditorPrefixHelper.applyLink(vm.linkPromptURL, in: spans, range: vm.linkTargetRange)
         doc.blocks[idx].kind = replaceSpans(in: doc.blocks[idx].kind, with: updated)
         store.updateActiveDocument(doc, coalesceKey: nil)
+    }
+
+    private func insertImages(
+        _ sources: [PastedImageSource],
+        targetBlockID: UUID?,
+        forceReplaceTarget: Bool = false
+    ) -> Bool {
+        guard !sources.isEmpty, let doc = store.activeDocument else { return false }
+        var newBlocks: [MarkdownBlock] = []
+        var skippedCount = 0
+
+        for source in sources {
+            do {
+                switch source {
+                case let .fileURL(url):
+                    let saved = try store.library.importInlineImage(from: url, forPageAt: pageURL)
+                    let alt = Self.sanitizedImageAlt(from: url.deletingPathExtension().lastPathComponent)
+                    newBlocks.append(MarkdownBlock(kind: .image(alt: alt, relativePath: saved.relativePath)))
+                case let .data(data, preferredName, fileExtension):
+                    let saved = try store.library.saveInlineImage(
+                        data: data,
+                        preferredName: preferredName,
+                        fileExtension: fileExtension,
+                        forPageAt: pageURL
+                    )
+                    let alt = preferredName == "pasted-image" ? "" : Self.sanitizedImageAlt(from: preferredName)
+                    newBlocks.append(MarkdownBlock(kind: .image(alt: alt, relativePath: saved.relativePath)))
+                }
+            } catch {
+                skippedCount += 1
+            }
+        }
+
+        guard !newBlocks.isEmpty else {
+            store.showToast("Could not paste image — unsupported or invalid image data", isWarning: true)
+            return false
+        }
+
+        vm.slashQuery = nil
+        vm.slashBlockID = nil
+
+        let result = PageEditorViewModel.insertingImageBlocks(
+            newBlocks,
+            into: doc,
+            targetBlockID: targetBlockID,
+            forceReplaceTarget: forceReplaceTarget
+        )
+        store.updateActiveDocument(result.document, coalesceKey: nil)
+        store.saveActivePageImmediately()
+        vm.requestFocus(blockID: result.focusBlockID, caret: .start)
+
+        if skippedCount > 0 {
+            store.showToast("Inserted \(newBlocks.count) image(s); skipped \(skippedCount) unsupported file(s)", isWarning: true)
+        }
+        return true
+    }
+
+    private func presentImagePicker(forBlockID blockID: UUID) {
+        let panel = NSOpenPanel()
+        panel.title = "Insert Image"
+        panel.prompt = "Insert"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = NotesImagePasteboard.supportedContentTypes
+
+        let response = panel.runModal()
+        if response == .OK, !panel.urls.isEmpty {
+            _ = insertImages(panel.urls.map { .fileURL($0) }, targetBlockID: blockID, forceReplaceTarget: true)
+        } else if var doc = store.activeDocument,
+                  let idx = doc.blocks.firstIndex(where: { $0.id == blockID }) {
+            // Clear the `/image` slash trigger text if the user cancelled the picker.
+            doc.blocks[idx].kind = .paragraph([])
+            store.updateActiveDocument(doc, coalesceKey: nil)
+            vm.requestFocus(blockID: blockID, caret: .start)
+        }
+    }
+
+    private static func sanitizedImageAlt(from raw: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: "[", with: " ")
+            .replacingOccurrences(of: "]", with: " ")
+            .replacingOccurrences(of: "(", with: " ")
+            .replacingOccurrences(of: ")", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return cleaned
     }
 
     // MARK: - Block Kind Helpers

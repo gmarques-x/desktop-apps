@@ -1,6 +1,7 @@
 import AppKit
 import NotesCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct BlockRowView: View {
     public let block: MarkdownBlock
@@ -36,6 +37,10 @@ public struct BlockRowView: View {
     public let onDelete: () -> Void
     public let onTurnInto: (String) -> Void
     public let onMaximizeDiagram: (URL, String) -> Void
+    public let onPasteImages: ([PastedImageSource]) -> Void
+    public let onZoomImage: (URL, String) -> Void
+    public let onCopyImage: (URL) -> Void
+    public let onDropImageURLs: ([URL]) -> Bool
     public let onUndo: () -> Void
     public let onRedo: () -> Void
     public let onStartDrag: () -> NSItemProvider
@@ -78,6 +83,10 @@ public struct BlockRowView: View {
         onDelete: @escaping () -> Void,
         onTurnInto: @escaping (String) -> Void,
         onMaximizeDiagram: @escaping (URL, String) -> Void,
+        onPasteImages: @escaping ([PastedImageSource]) -> Void = { _ in },
+        onZoomImage: @escaping (URL, String) -> Void = { _, _ in },
+        onCopyImage: @escaping (URL) -> Void = { _ in },
+        onDropImageURLs: @escaping ([URL]) -> Bool = { _ in false },
         onUndo: @escaping () -> Void,
         onRedo: @escaping () -> Void,
         onStartDrag: @escaping () -> NSItemProvider,
@@ -116,6 +125,10 @@ public struct BlockRowView: View {
         self.onDelete = onDelete
         self.onTurnInto = onTurnInto
         self.onMaximizeDiagram = onMaximizeDiagram
+        self.onPasteImages = onPasteImages
+        self.onZoomImage = onZoomImage
+        self.onCopyImage = onCopyImage
+        self.onDropImageURLs = onDropImageURLs
         self.onUndo = onUndo
         self.onRedo = onRedo
         self.onStartDrag = onStartDrag
@@ -204,8 +217,13 @@ public struct BlockRowView: View {
                 .strokeBorder(isActiveFindMatch ? theme.statusForegroundColor(for: .yellow) : .clear, lineWidth: 1)
         )
         .onHover { hoverModel.isHovered = $0 }
-        .onDrop(of: [.plainText], isTargeted: nil) { _ in
-            onDropBlock()
+        .onDrop(of: [.fileURL, .plainText], isTargeted: nil) { providers in
+            if onDropBlock() {
+                return true
+            }
+            return Self.loadDroppedImageURLs(from: providers) { urls in
+                _ = onDropImageURLs(urls)
+            }
         }
     }
 
@@ -213,7 +231,7 @@ public struct BlockRowView: View {
         switch block.kind {
         case .heading(1, _): return 6
         case .heading(2, _): return 3
-        case .diagram: return 10
+        case .diagram, .image: return 10
         case .callout, .codeBlock: return 8
         default: return 1
         }
@@ -223,7 +241,7 @@ public struct BlockRowView: View {
         switch block.kind {
         case .heading(1, _): return 6
         case .heading(2, _): return 4
-        case .diagram, .codeBlock, .callout: return 6
+        case .diagram, .image, .codeBlock, .callout: return 6
         default: return 3
         }
     }
@@ -401,7 +419,7 @@ public struct BlockRowView: View {
 
         case let .diagram(title, relativePath):
             let chapterURL = pageURL.deletingLastPathComponent()
-            if let diagramURL = NotesLibraryStore.validatedInlineAssetURL(relativePath: relativePath, inChapter: chapterURL) {
+            if let diagramURL = NotesLibraryStore.validatedInlineDiagramURL(relativePath: relativePath, inChapter: chapterURL) {
                 DiagramInlineCardView(
                     fileURL: diagramURL,
                     title: title.isEmpty ? "Diagram" : title,
@@ -419,8 +437,40 @@ public struct BlockRowView: View {
                     .padding(10)
             }
 
-        case let .image(_, relativePath):
-            Text(relativePath)
+        case let .image(alt, relativePath):
+            let chapterURL = pageURL.deletingLastPathComponent()
+            if let imageURL = NotesLibraryStore.validatedInlineImageURL(relativePath: relativePath, inChapter: chapterURL) {
+                ImageInlineBlockView(
+                    fileURL: imageURL,
+                    alt: alt,
+                    relativePath: relativePath,
+                    theme: theme,
+                    onZoom: {
+                        if NSEvent.modifierFlags.contains(.shift) {
+                            onFocus(true)
+                        } else {
+                            onZoomImage(imageURL, alt)
+                        }
+                    },
+                    onCopy: {
+                        onCopyImage(imageURL)
+                    },
+                    onReveal: {
+                        if let store {
+                            store.revealInFinder(imageURL)
+                        } else {
+                            NSWorkspace.shared.activateFileViewerSelecting([imageURL])
+                        }
+                    },
+                    onDelete: onDelete
+                )
+                .id(imageURL)
+            } else {
+                Text("Invalid image path: \(relativePath)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                    .padding(10)
+            }
 
         case let .rawMarkdown(raw):
             VStack(alignment: .leading, spacing: 6) {
@@ -502,9 +552,50 @@ public struct BlockRowView: View {
             onMoveFocusLeft: onMoveFocusLeft,
             onMoveFocusRight: onMoveFocusRight,
             onIndentChange: onIndentChange,
+            onPasteImages: onPasteImages,
             onUndo: onUndo,
             onRedo: onRedo
         )
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    static func loadDroppedImageURLs(
+        from providers: [NSItemProvider],
+        completion: @escaping @MainActor ([URL]) -> Void
+    ) -> Bool {
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+        guard !fileProviders.isEmpty else { return false }
+        Task { @MainActor in
+            var urls: [URL] = []
+            for provider in fileProviders {
+                if let url = await loadFileURL(from: provider),
+                   NotesImagePasteboard.isSupportedReadableImageFile(at: url) {
+                    urls.append(url.standardizedFileURL)
+                }
+            }
+            if !urls.isEmpty {
+                completion(urls)
+            }
+        }
+        return true
+    }
+
+    private static func loadFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data,
+                   let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else if let str = item as? String, let url = URL(string: str) {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
     }
 }

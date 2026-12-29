@@ -430,4 +430,88 @@ struct PageEditorLogicTests {
         let copied = NotesImagePasteboard.extractImages(from: pbCopy)
         #expect(copied.count == 1)
     }
+
+    @Test("Slash command filtering includes /image")
+    func testSlashCommandIncludesImage() {
+        #expect(SlashCommandItem.all.contains { $0.id == "image" })
+        let matches = SlashCommandItem.filtered(query: "img") + SlashCommandItem.filtered(query: "image")
+        #expect(matches.contains { $0.id == "image" })
+        #expect(SlashCommandItem.filtered(query: "photo").map(\.id) == ["image"])
+    }
+
+    @MainActor
+    @Test("PageEditorViewModel.insertingImageBlocks replaces empty paragraph, inserts below non-empty block, and appends on empty page")
+    func testInsertingImageBlocksPlacement() {
+        let emptyPara = MarkdownBlock(kind: .paragraph([]))
+        let textPara = MarkdownBlock(kind: .paragraph([InlineSpan(text: "Keep me")]))
+        let img1 = MarkdownBlock(kind: .image(alt: "", relativePath: "assets/a.png"))
+        let img2 = MarkdownBlock(kind: .image(alt: "b", relativePath: "assets/b.jpg"))
+
+        // 1. Focused empty paragraph is replaced with images + trailing focused paragraph
+        let doc1 = MarkdownDocument(title: "P", blocks: [emptyPara, textPara])
+        let r1 = PageEditorViewModel.insertingImageBlocks([img1, img2], into: doc1, targetBlockID: emptyPara.id)
+        #expect(r1.document.blocks.count == 4)
+        #expect(r1.document.blocks[0].kind == img1.kind)
+        #expect(r1.document.blocks[1].kind == img2.kind)
+        #expect(r1.document.blocks[2].id == r1.focusBlockID)
+        #expect(r1.document.blocks[2].kind == .paragraph([]))
+        #expect(r1.document.blocks[3].id == textPara.id)
+
+        // 2. Focused non-empty paragraph stays intact; image inserted immediately below + fresh paragraph focused
+        let doc2 = MarkdownDocument(title: "P", blocks: [textPara])
+        let r2 = PageEditorViewModel.insertingImageBlocks([img1], into: doc2, targetBlockID: textPara.id)
+        #expect(r2.document.blocks.count == 3)
+        #expect(r2.document.blocks[0].id == textPara.id)
+        #expect(r2.document.blocks[1].kind == img1.kind)
+        #expect(r2.document.blocks[2].id == r2.focusBlockID)
+        #expect(r2.document.blocks[2].kind == .paragraph([]))
+
+        // 3. No focused block appends images + trailing paragraph
+        let doc3 = MarkdownDocument(title: "P", blocks: [])
+        let r3 = PageEditorViewModel.insertingImageBlocks([img1], into: doc3, targetBlockID: nil)
+        #expect(r3.document.blocks.count == 2)
+        #expect(r3.document.blocks[0].kind == img1.kind)
+        #expect(r3.document.blocks[1].id == r3.focusBlockID)
+    }
+
+    @MainActor
+    @Test("Deleting an image block preserves disk asset so Undo restores it cleanly")
+    func testDeleteImageBlockUndoPreservesAssetOnDisk() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotesImgUndo-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let lib = NotesLibraryStore(rootURL: dir.appendingPathComponent("Notes"))
+        let state = NotesStateStore(stateURL: dir.appendingPathComponent("state.json"))
+        let ws = NotesWorkspaceStore(library: lib, stateStore: state, enableWatcher: false)
+
+        let book = try lib.createBook(named: "B")
+        let ch = try lib.createChapter(named: "C", in: book.url)
+        let page = try lib.createPage(named: "P", in: ch.url, initialContent: "")
+        let saved = try lib.saveInlineImage(data: makeTestImageData(typeIdentifier: "public.png"), forPageAt: page.url)
+
+        ws.reloadLibrary()
+        ws.selectEntry(page)
+
+        let imgBlock = MarkdownBlock(kind: .image(alt: "", relativePath: saved.relativePath))
+        let withImg = MarkdownDocument(title: "P", blocks: [imgBlock, MarkdownBlock(kind: .paragraph([]))])
+        ws.updateActiveDocument(withImg, coalesceKey: nil)
+        ws.saveActivePageImmediately()
+
+        // Delete image block
+        let withoutImg = MarkdownDocument(title: "P", blocks: [MarkdownBlock(kind: .paragraph([]))])
+        ws.updateActiveDocument(withoutImg, coalesceKey: nil)
+        ws.saveActivePageImmediately()
+        #expect(FileManager.default.fileExists(atPath: saved.url.path))
+
+        // Undo restores image block and file is still readable on disk
+        ws.undoActivePage()
+        #expect(ws.activeDocument?.blocks.contains { $0.kind == imgBlock.kind } == true)
+        #expect(FileManager.default.fileExists(atPath: saved.url.path))
+
+        // Redo removes it again cleanly
+        ws.redoActivePage()
+        #expect(ws.activeDocument?.blocks.contains { $0.kind == imgBlock.kind } == false)
+    }
 }
