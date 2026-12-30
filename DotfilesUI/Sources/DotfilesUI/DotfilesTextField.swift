@@ -70,12 +70,12 @@ public struct DotfilesTextField: View {
         .frame(minHeight: 30)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                .fill(theme.bg1Color)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                 .strokeBorder(
-                    (focusModel.isFocused && isEnabled) ? theme.accentColor : theme.cardBorderColor,
+                    (focusModel.isFocused && isEnabled) ? theme.focusRingColor : theme.cardBorderColor,
                     lineWidth: (focusModel.isFocused && isEnabled) ? DotfilesDesignTokens.focusRingWidth : 1
                 )
         )
@@ -302,7 +302,7 @@ private final class DotfilesFieldContainerNSView: NSView {
         }
 
         guard let field = activeField else { return }
-        field.textColor = theme.nsFgOnBg1Color
+        field.textColor = theme.nsFgOnSurfaceRaisedColor
         field.placeholderAttributedString = placeholderAttributedString(placeholder, theme: theme)
         field.isEnabled = isEnabled
         field.isEditable = isEnabled
@@ -391,7 +391,7 @@ private final class DotfilesFieldContainerNSView: NSView {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-        field.textColor = theme.nsFgOnBg1Color
+        field.textColor = theme.nsFgOnSurfaceRaisedColor
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.placeholderAttributedString = placeholderAttributedString(placeholder, theme: theme)

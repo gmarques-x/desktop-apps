@@ -70,13 +70,10 @@ public struct SlashCommandPopover: View {
                     .padding(.vertical, 10)
             } else {
                 HStack {
-                    Text("INSERT BLOCK")
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.55)
-                        .foregroundStyle(theme.fgSubtleColor)
+                    DotfilesSectionHeader("Insert block", style: .sidebar, theme: theme)
                     Spacer()
                     Text("↑↓ · ↩")
-                        .font(.system(size: 10, weight: .medium).monospaced())
+                        .font(DotfilesTypography.mono)
                         .foregroundStyle(theme.fgSubtleColor)
                 }
                 .padding(.horizontal, 10)
@@ -108,13 +105,13 @@ public struct SlashCommandPopover: View {
                                             Text(item.title)
                                                 .font(.system(size: 12.5, weight: .semibold))
                                                 .foregroundStyle(
-                                                    isSelected ? theme.fgOnSelectionColor : theme.fgOnBg1Color
+                                                    isSelected ? theme.sidebarSelectionFgColor : theme.fgOnSurfaceRaisedColor
                                                 )
                                             Text(item.subtitle)
-                                                .font(.system(size: 11))
+                                                .font(DotfilesTypography.secondary)
                                                 .foregroundStyle(
                                                     isSelected
-                                                        ? theme.fgOnSelectionColor.opacity(0.82)
+                                                        ? theme.sidebarSelectionFgColor.opacity(0.82)
                                                         : theme.fgMutedColor
                                                 )
                                         }
@@ -130,7 +127,7 @@ public struct SlashCommandPopover: View {
                                     .padding(.vertical, 5)
                                     .background(
                                         RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                            .fill(isSelected ? theme.selectionBgColor : .clear)
+                                            .fill(isSelected ? theme.sidebarSelectionBgColor : .clear)
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -162,12 +159,13 @@ public struct SlashCommandPopover: View {
         }
         .frame(width: 284)
         .background(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius + 2, style: .continuous)
-                .fill(theme.bg1Color)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius + 2, style: .continuous)
-                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.36, lightOpacity: 0.16), radius: 18, y: 6)
         .accessibilityElement(children: .contain)

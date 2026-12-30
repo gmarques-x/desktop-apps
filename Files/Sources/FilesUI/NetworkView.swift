@@ -21,10 +21,11 @@ public struct NetworkView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Network")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(DotfilesTypography.pageTitle)
+                            .tracking(-0.2)
                             .foregroundStyle(theme.fgOnBgColor)
                         Text("Mounted shares and discovered local file servers")
-                            .font(.system(size: 11.5))
+                            .font(DotfilesTypography.secondary)
                             .foregroundStyle(theme.fgMutedColor)
                     }
 
@@ -51,8 +52,8 @@ public struct NetworkView: View {
                 }
 
                 // Mounted network volumes
-                VStack(alignment: .leading, spacing: 6) {
-                    DotfilesSectionHeader("Mounted Shares", theme: theme)
+                VStack(alignment: .leading, spacing: 8) {
+                    DotfilesSectionHeader("Mounted Shares", style: .group, theme: theme)
 
                     if monitor.mountedShares.isEmpty {
                         Text("No network volumes are currently mounted.")
@@ -77,9 +78,9 @@ public struct NetworkView: View {
                 }
 
                 // Bonjour servers
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        DotfilesSectionHeader("Discovered Servers", theme: theme)
+                        DotfilesSectionHeader("Discovered Servers", style: .group, theme: theme)
                         if monitor.isScanning {
                             ProgressView()
                                 .scaleEffect(0.45)
@@ -180,12 +181,12 @@ private struct NetworkRowContent: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.name)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.bodyMedium)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                     .lineLimit(1)
                     .help(entry.name)
                 Text(entry.subtitle)
-                    .font(.system(size: 11))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
                     .help(entry.subtitle)
@@ -220,15 +221,16 @@ private struct NetworkCardPressStyle: ButtonStyle {
                     .fill(
                         configuration.isPressed
                             ? (reduceTransparency ? theme.bg2Color : theme.bg2Color.opacity(0.95))
-                            : (isHovered ? theme.bg1Color : (reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.75)))
+                            : (isHovered ? theme.bg1Color : theme.surfaceRaisedColor)
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
                     .strokeBorder(
-                        isFocused ? theme.accentColor : (isHovered ? theme.accentColor.opacity(0.5) : theme.cardBorderColor),
+                        isFocused ? theme.accentColor : (isHovered ? theme.accentColor.opacity(0.45) : theme.cardBorderColor),
                         lineWidth: isFocused ? DotfilesDesignTokens.focusRingWidth : 1
                     )
+                    .allowsHitTesting(false)
             )
             .contentShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
             .animation(

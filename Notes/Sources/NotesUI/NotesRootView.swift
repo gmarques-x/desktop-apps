@@ -541,8 +541,8 @@ public struct NotesRootView: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 Text(store.inlinePrompt?.title ?? "")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.pageTitle)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
 
                 TextField(store.inlinePrompt?.placeholder ?? "", text: promptBinding)
                     .textFieldStyle(.roundedBorder)
@@ -568,12 +568,13 @@ public struct NotesRootView: View {
             .padding(18)
             .frame(maxWidth: 340)
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .fill(theme.bg1Color)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                    .allowsHitTesting(false)
             )
             .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.4, lightOpacity: 0.18), radius: 22, y: 8)
             .padding(.horizontal, 16)
@@ -590,8 +591,8 @@ public struct NotesRootView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("Move “\(NotesQuickSearchSupport.displayTitle(item.title))” to…")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.pageTitle)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
@@ -701,12 +702,13 @@ public struct NotesRootView: View {
             .padding(18)
             .frame(maxWidth: 340)
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .fill(theme.bg1Color)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                    .allowsHitTesting(false)
             )
             .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.4, lightOpacity: 0.18), radius: 22, y: 8)
             .padding(.horizontal, 16)
@@ -722,27 +724,28 @@ private struct NotesToastBannerView: View {
 
     var body: some View {
         let dotColor: Color = theme.statusForegroundColor(for: isWarning ? .orange : .green)
-        let backgroundFill: Color = theme.bg1Color.opacity(reduceTransparency ? 1.0 : 0.96)
+        let backgroundFill: Color = theme.surfaceRaisedColor.opacity(reduceTransparency ? 1.0 : 0.96)
         let shadowColor: Color = theme.adaptiveShadowColor(darkOpacity: 0.30, lightOpacity: 0.14)
 
         HStack(spacing: 8) {
             Circle()
                 .fill(dotColor)
-                .frame(width: 7, height: 7)
+                .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.fgOnBg1Color)
+                .font(DotfilesTypography.control)
+                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            Capsule()
                 .fill(backgroundFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            Capsule()
+                .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .shadow(color: shadowColor, radius: 12, y: 4)
         .padding(.bottom, 16)
@@ -763,19 +766,20 @@ private struct FocusExitPillButton: View {
                 Text("Exit focus")
                     .font(.system(size: 12, weight: .medium))
             }
-            .foregroundStyle(hoverModel.isHovered ? theme.fgOnBgColor : theme.fgMutedColor)
+            .foregroundStyle(hoverModel.isHovered ? theme.fgOnSurfaceRaisedColor : theme.fgMutedColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hoverModel.isHovered ? theme.rowHoverColor : theme.bgColor.opacity(0.72))
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                    .fill(hoverModel.isHovered ? theme.surfaceRaisedColor : theme.bgColor.opacity(0.76))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                     .strokeBorder(
-                        hoverModel.isHovered ? theme.cardBorderColor.opacity(0.75) : Color.clear,
+                        hoverModel.isHovered ? theme.cardBorderColor : Color.clear,
                         lineWidth: 1
                     )
+                    .allowsHitTesting(false)
             )
         }
         .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 8))

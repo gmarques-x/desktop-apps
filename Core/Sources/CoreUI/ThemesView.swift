@@ -4,7 +4,7 @@ import DotfilesUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native macOS Themes manager window embedded inside Core.app, built on the unified 40pt `DotfilesTopBar` shell.
+/// Native macOS Themes manager window embedded inside Core.app, built on the unified 40pt toolbar + sidebar shell.
 public struct ThemesView: View {
     @Bindable var model: ThemesViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,62 +16,67 @@ public struct ThemesView: View {
     public var body: some View {
         let theme = model.theme
         let _ = WallpaperThumbnailCache.shared.revision
-        let activeEntry = model.snapshot.theme(for: model.snapshot.activeThemeID)
 
-        VStack(spacing: 0) {
-            DotfilesTopBar(theme: theme) {
-                HStack(spacing: 10) {
-                    Text("Themes")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBgDimColor)
+        HStack(spacing: 0) {
+            sidebarPane
+                .frame(width: 224)
+                .background(theme.bgDimColor)
 
-                    if let activeEntry {
-                        DotfilesStatusPill(
-                            "Active: \(activeEntry.name)",
-                            semantic: .green,
-                            systemImage: "checkmark.circle.fill",
+            DotfilesDivider(theme: theme, axis: .vertical)
+
+            VStack(spacing: 0) {
+                DotfilesTopBar(theme: theme, leadingTrafficLightInset: 0, surface: .canvas) {
+                    Text("Appearance")
+                        .font(DotfilesTypography.pageTitle)
+                        .tracking(-0.2)
+                        .foregroundStyle(theme.fgOnBgColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.leading, 14)
+                } trailing: {
+                    HStack(spacing: 6) {
+                        Picker("Filter themes", selection: $model.filter) {
+                            ForEach(ThemeModeFilter.allCases) { filter in
+                                Text(filter.label).tag(filter)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(width: 136)
+                        .accessibilityLabel("Filter themes by appearance")
+
+                        DotfilesIconButton(
+                            systemName: "arrow.clockwise",
+                            tooltip: "Reload Themes",
+                            accessibilityLabel: "Reload Themes",
+                            size: .toolbar,
+                            surface: .bg,
                             theme: theme
-                        )
-                        .accessibilityLabel("Active theme: \(activeEntry.name)")
+                        ) {
+                            model.reloadCatalog()
+                        }
+                        .disabled(model.isApplying)
+
+                        Button {
+                            promptCreateThemeFromWallpaper()
+                        } label: {
+                            Label("New", systemImage: "plus")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                        .fixedSize()
+                        .disabled(model.isExtractingDraft)
+                        .accessibilityLabel("New Theme")
+                        .help("New Theme — create a custom theme from a wallpaper image")
                     }
                 }
-            } trailing: {
-                HStack(spacing: 6) {
-                    DotfilesIconButton(
-                        systemName: "arrow.clockwise",
-                        tooltip: "Reload Themes",
-                        accessibilityLabel: "Reload Themes",
-                        size: .toolbar,
-                        surface: .bgDim,
-                        theme: theme
-                    ) {
-                        model.reloadCatalog()
-                    }
-                    .disabled(model.isApplying)
-
-                    Button {
-                        promptCreateThemeFromWallpaper()
-                    } label: {
-                        Label("New Theme", systemImage: "plus")
-                    }
-                    .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
-                    .disabled(model.isExtractingDraft)
-                    .accessibilityLabel("New Theme")
-                    .help("Create a custom theme from a wallpaper image")
-                }
-            }
-
-            HStack(spacing: 0) {
-                sidebarPane
-                    .frame(width: 235)
-                    .background(theme.bgDimColor)
-
-                DotfilesDivider(theme: theme, axis: .vertical)
 
                 detailContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.bgColor)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.dotfilesTheme, theme)
@@ -124,9 +129,7 @@ public struct ThemesView: View {
                 model.pendingDeleteWallpaper = nil
             }
         } message: {
-            if let pending = model.pendingDeleteWallpaper {
-                Text("This permanently removes “\(pending.item.displayName)” from this theme's wallpaper shelf.")
-            }
+            Text("This permanently removes “\(model.pendingDeleteWallpaper?.item.displayName ?? "wallpaper")” from this theme's wallpaper shelf.")
         }
     }
 
@@ -135,17 +138,17 @@ public struct ThemesView: View {
     private var sidebarPane: some View {
         let theme = model.theme
         return VStack(spacing: 0) {
-            Picker("Filter", selection: $model.filter) {
-                ForEach(ThemeModeFilter.allCases) { f in
-                    Text(f.label).tag(f)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel("Filter themes by appearance")
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            DotfilesWindowDragArea()
+                .frame(height: DotfilesDesignTokens.toolbarHeight)
+
+            DotfilesSidebarBrandHeader(
+                title: "Themes",
+                systemImage: "paintpalette",
+                theme: theme
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 10)
 
             if model.filteredAllThemes.isEmpty {
                 VStack(spacing: 8) {
@@ -154,10 +157,10 @@ public struct ThemesView: View {
                         .foregroundStyle(theme.fgMutedColor)
                         .accessibilityHidden(true)
                     Text("No \(model.filter.label) Themes")
-                        .font(.callout.weight(.semibold))
+                        .font(DotfilesTypography.bodyMedium)
                         .foregroundStyle(theme.fgOnBgDimColor)
                     Text("Switch filters or drop a wallpaper below to create one.")
-                        .font(.caption)
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgMutedColor)
                         .multilineTextAlignment(.center)
                     if model.filter != .all {
@@ -171,10 +174,10 @@ public struct ThemesView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         if !model.filteredBuiltInThemes.isEmpty {
-                            DotfilesSectionHeader("Built-in", theme: theme)
-                                .padding(.horizontal, 8)
+                            DotfilesSectionHeader("Built-in", style: .sidebar, theme: theme)
+                                .padding(.horizontal, 10)
                                 .padding(.top, 4)
                                 .padding(.bottom, 3)
 
@@ -184,9 +187,9 @@ public struct ThemesView: View {
                         }
 
                         if !model.filteredCustomThemes.isEmpty {
-                            DotfilesSectionHeader("Custom", theme: theme)
-                                .padding(.horizontal, 8)
-                                .padding(.top, model.filteredBuiltInThemes.isEmpty ? 4 : 10)
+                            DotfilesSectionHeader("Custom", style: .sidebar, theme: theme)
+                                .padding(.horizontal, 10)
+                                .padding(.top, model.filteredBuiltInThemes.isEmpty ? 4 : 12)
                                 .padding(.bottom, 3)
 
                             ForEach(model.filteredCustomThemes) { entry in
@@ -215,39 +218,35 @@ public struct ThemesView: View {
             model.selectedThemeID = entry.id
         } label: {
             HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(ThemesViewModel.color(fromHex: entry.bg))
-                        .frame(width: 28, height: 22)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(ThemesViewModel.color(fromHex: entry.bg3), lineWidth: 0.75)
-                        )
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(ThemesViewModel.color(fromHex: entry.accentHex))
-                            .frame(width: 7, height: 7)
-                        Circle()
-                            .fill(ThemesViewModel.color(fromHex: entry.fg))
-                            .frame(width: 5, height: 5)
-                            .opacity(0.85)
-                    }
+                HStack(spacing: 0) {
+                    ThemesViewModel.color(fromHex: entry.bg)
+                    ThemesViewModel.color(fromHex: entry.accentHex)
+                    ThemesViewModel.color(fromHex: entry.fg)
                 }
+                .frame(width: 20, height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(theme.cardBorderColor, lineWidth: 0.75)
+                )
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.name)
-                        .font(.callout.weight(isSelected || isActive ? .semibold : .regular))
+                        .font(isSelected || isActive ? DotfilesTypography.sidebarItemSelected : DotfilesTypography.sidebarItem)
                         .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                         .lineLimit(1)
-                    HStack(spacing: 4) {
+                    if wallpaperCount > 1 {
+                        Text("\(entry.mode.label) · \(wallpaperCount) wallpapers")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .lineLimit(1)
+                    } else if model.filter == .all {
                         Text(entry.mode.label)
-                        if wallpaperCount > 1 {
-                            Text("· \(wallpaperCount) wallpapers")
-                        }
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .lineLimit(1)
                     }
-                    .font(.caption2)
-                    .foregroundStyle(theme.fgMutedColor)
                 }
 
                 Spacer(minLength: 4)
@@ -255,13 +254,14 @@ public struct ThemesView: View {
                 if isActive {
                     Circle()
                         .fill(theme.statusForegroundColor(for: .green))
-                        .frame(width: 7, height: 7)
+                        .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
                         .help("Active theme")
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 9)
+            .frame(minHeight: DotfilesDesignTokens.sidebarRowMinHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
@@ -274,10 +274,8 @@ public struct ThemesView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                     .strokeBorder(
-                        isDropTarget
-                            ? theme.accentColor
-                            : (isSelected ? theme.accentColor.opacity(0.45) : Color.clear),
-                        lineWidth: isDropTarget ? 1.5 : 1
+                        isDropTarget ? theme.accentColor : Color.clear,
+                        lineWidth: 1.5
                     )
             )
             .contentShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous))
@@ -318,63 +316,60 @@ public struct ThemesView: View {
 
     private var createThemeDropZone: some View {
         let theme = model.theme
-        return VStack(spacing: 0) {
-            DotfilesDivider(theme: theme)
-
-            Button {
-                promptCreateThemeFromWallpaper()
-            } label: {
-                HStack(spacing: 8) {
-                    if model.isExtractingDraft {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 18, height: 18)
-                    } else {
-                        Image(systemName: model.isCreateDropTargeted ? "sparkles.rectangle.stack.fill" : "plus.viewfinder")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(theme.accentForegroundColor)
-                            .accessibilityHidden(true)
-                    }
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.isExtractingDraft ? "Extracting Palette…" : "Create Theme")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.fgOnBg1Color)
-                        Text(model.isExtractingDraft ? "Analyzing wallpaper colors" : "Drop wallpaper or click")
-                            .font(.caption2)
-                            .foregroundStyle(theme.fgMutedColor)
-                    }
-                    Spacer(minLength: 0)
+        return Button {
+            promptCreateThemeFromWallpaper()
+        } label: {
+            HStack(spacing: 8) {
+                if model.isExtractingDraft {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 16, height: 16)
+                } else {
+                    Image(systemName: model.isCreateDropTargeted ? "sparkles.rectangle.stack.fill" : "plus.viewfinder")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.accentForegroundColor)
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(model.isCreateDropTargeted ? theme.accentColor.opacity(0.18) : theme.bg1Color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(
-                            model.isCreateDropTargeted ? theme.accentColor : theme.cardBorderColor,
-                            style: StrokeStyle(lineWidth: model.isCreateDropTargeted ? 1.75 : 1, dash: [4, 3])
-                        )
-                )
-            }
-            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 9))
-            .disabled(model.isExtractingDraft)
-            .opacity(model.isExtractingDraft ? 0.72 : 1.0)
-            .accessibilityLabel(model.isExtractingDraft ? "Extracting palette from wallpaper" : "Create custom theme from wallpaper")
-            .padding(10)
-            .background(theme.bgDimColor)
-            .onDrop(of: [.fileURL], isTargeted: $model.isCreateDropTargeted) { providers in
-                guard !model.isExtractingDraft else { return false }
-                ThemesViewModel.extractDroppedFileURLs(from: providers) { urls in
-                    if let first = urls.first {
-                        model.beginCreateTheme(fromImageURL: first)
-                    }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.isExtractingDraft ? "Extracting Palette…" : "Create Theme")
+                        .font(DotfilesTypography.controlStrong)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                    Text(model.isExtractingDraft ? "Analyzing wallpaper colors" : "Drop wallpaper or click")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(theme.fgMutedColor)
                 }
-                return true
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                    .fill(model.isCreateDropTargeted ? theme.accentColor.opacity(0.18) : theme.surfaceRaisedColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                    .strokeBorder(
+                        model.isCreateDropTargeted ? theme.accentColor : theme.cardBorderColor,
+                        style: StrokeStyle(lineWidth: model.isCreateDropTargeted ? 1.5 : 1, dash: [4, 3])
+                    )
+            )
+        }
+        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius))
+        .disabled(model.isExtractingDraft)
+        .opacity(model.isExtractingDraft ? 0.72 : 1.0)
+        .accessibilityLabel(model.isExtractingDraft ? "Extracting palette from wallpaper" : "Create custom theme from wallpaper")
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .onDrop(of: [.fileURL], isTargeted: $model.isCreateDropTargeted) { providers in
+            guard !model.isExtractingDraft else { return false }
+            ThemesViewModel.extractDroppedFileURLs(from: providers) { urls in
+                if let first = urls.first {
+                    model.beginCreateTheme(fromImageURL: first)
+                }
+            }
+            return true
         }
     }
 
@@ -385,21 +380,14 @@ public struct ThemesView: View {
         let theme = model.theme
         if let entry = model.selectedTheme {
             VStack(spacing: 0) {
-                detailHeader(for: entry)
-                    .padding(.horizontal, DotfilesDesignTokens.pagePadding)
-                    .padding(.vertical, 12)
-                    .background(theme.bgColor)
-                    .zIndex(2)
-
-                DotfilesDivider(theme: theme)
-
                 ScrollView {
-                    VStack(alignment: .leading, spacing: DotfilesDesignTokens.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: DotfilesDesignTokens.detailSectionSpacing) {
+                        detailHeader(for: entry)
                         heroPreview(for: entry)
                         paletteStrip(for: entry)
                         wallpaperShelf(for: entry)
                     }
-                    .padding(DotfilesDesignTokens.pagePadding)
+                    .padding(DotfilesDesignTokens.detailPagePadding)
                 }
 
                 footerBar
@@ -419,10 +407,10 @@ public struct ThemesView: View {
                     .foregroundStyle(theme.fgMutedColor)
                     .accessibilityHidden(true)
                 Text("No Themes Found")
-                    .font(.headline)
+                    .font(DotfilesTypography.pageTitle)
                     .foregroundStyle(theme.fgOnBgColor)
                 Text("Could not locate themes/palettes.json in your dotfiles directory.")
-                    .font(.callout)
+                    .font(DotfilesTypography.body)
                     .foregroundStyle(theme.fgMutedColor)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -431,22 +419,37 @@ public struct ThemesView: View {
 
     private func detailHeader(for entry: ThemeEntry) -> some View {
         let theme = model.theme
+        let stateDescription = model.isSelectedThemeActive ? "Current desktop theme" : "Preview only"
+
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
                     Text(entry.name)
-                        .font(.title2.weight(.semibold))
+                        .font(DotfilesTypography.heroTitle)
+                        .tracking(-0.4)
                         .foregroundStyle(theme.fgOnBgColor)
                     if entry.isCustom {
-                        DotfilesStatusPill("Custom", semantic: .neutral, theme: theme)
+                        Text("Custom")
+                            .font(DotfilesTypography.secondary)
+                            .foregroundStyle(theme.fgMutedColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(theme.surfaceRaisedColor)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                            )
                     }
                 }
-                Text("\(entry.mode.label) · Accent: \(entry.accent.capitalized) · \(entry.id)")
-                    .font(.caption)
+                Text("\(stateDescription) · \(entry.mode.label) · Accent: \(entry.accent.capitalized)")
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
             }
 
-            Spacer()
+            Spacer(minLength: 12)
 
             if entry.isCustom {
                 Button(role: .destructive) {
@@ -460,21 +463,43 @@ public struct ThemesView: View {
                 .disabled(model.isApplying)
             }
 
-            Button {
-                model.applyTheme(id: entry.id)
-            } label: {
-                if model.isApplying {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Applying…")
+            if model.isSelectedThemeActive && !model.isApplying {
+                HStack(spacing: 10) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.statusForegroundColor(for: .green))
+                            .accessibilityHidden(true)
+                        Text("Applied")
+                            .font(DotfilesTypography.controlStrong)
+                            .foregroundStyle(theme.fgOnBgColor)
                     }
-                } else {
-                    Text(model.isSelectedThemeActive ? "Re-apply Theme" : "Apply Theme")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Theme applied")
+
+                    Button("Re-apply") {
+                        model.applyTheme(id: entry.id)
+                    }
+                    .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
+                    .accessibilityLabel("Re-apply \(entry.name)")
                 }
+            } else {
+                Button {
+                    model.applyTheme(id: entry.id)
+                } label: {
+                    if model.isApplying {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Applying…")
+                        }
+                    } else {
+                        Label("Apply Theme", systemImage: "checkmark")
+                    }
+                }
+                .buttonStyle(SuiteButtonStyle(.primary, size: .regular, theme: theme))
+                .disabled(model.isApplying)
             }
-            .buttonStyle(SuiteButtonStyle(.primary, size: .regular, theme: theme))
-            .disabled(model.isApplying)
         }
     }
 
@@ -488,7 +513,7 @@ public struct ThemesView: View {
         return ZStack(alignment: .bottomLeading) {
             Color.clear
                 .frame(maxWidth: .infinity)
-                .frame(height: 210)
+                .frame(height: 214)
                 .overlay {
                     if let nsImage = cachedImage {
                         Image(nsImage: nsImage)
@@ -520,10 +545,10 @@ public struct ThemesView: View {
                         .font(.caption2)
                         .accessibilityHidden(true)
                     Text(wp.displayName)
-                        .font(.caption.weight(.medium))
+                        .font(DotfilesTypography.secondary.weight(.medium))
                     if wp.isBuiltIn {
                         Text("Built-in")
-                            .font(.caption2)
+                            .font(.system(size: 10.5))
                             .opacity(0.85)
                     }
                 }
@@ -535,11 +560,11 @@ public struct ThemesView: View {
                 .allowsHitTesting(false)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(theme.cardBorderColor, lineWidth: 1)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
                 .allowsHitTesting(false)
         )
         .accessibilityElement(children: .combine)
@@ -549,7 +574,9 @@ public struct ThemesView: View {
     private func paletteStrip(for entry: ThemeEntry) -> some View {
         let theme = model.theme
         let swatches: [(String, String)] = [
+            ("bg dim", entry.bgDim),
             ("bg", entry.bg),
+            ("surface", entry.bg1),
             ("fg", entry.fg),
             ("red", entry.red),
             ("orange", entry.orange),
@@ -560,23 +587,23 @@ public struct ThemesView: View {
             ("purple", entry.purple)
         ]
 
-        return HStack(spacing: 8) {
-            ForEach(swatches, id: \.0) { label, hex in
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            DotfilesSectionHeader("Palette", style: .group, theme: theme)
+                .padding(.horizontal, 1)
+
+            HStack(spacing: 6) {
+                ForEach(swatches, id: \.0) { label, hex in
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(ThemesViewModel.color(fromHex: hex))
-                        .frame(height: 22)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
                         .overlay(
-                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                .stroke(theme.cardBorderColor, lineWidth: 0.75)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(theme.cardBorderColor, lineWidth: 0.75)
                         )
-                    Text(label)
-                        .font(.system(size: 10))
-                        .foregroundStyle(theme.fgMutedColor)
+                        .help("\(label): \(hex)")
+                        .accessibilityLabel("\(label) color \(hex)")
                 }
-                .help("\(label): \(hex)")
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(label) color \(hex)")
             }
         }
     }
@@ -589,13 +616,13 @@ public struct ThemesView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                DotfilesSectionHeader("Wallpapers for \(entry.name)", theme: theme)
+                DotfilesSectionHeader("Wallpapers", style: .group, theme: theme)
                 Spacer()
-                Text("Drop images here to add to this theme")
-                    .font(.caption)
+                Text("Drop images here to add to \(entry.name)")
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 1)
 
             DotfilesCardSurface(theme: theme, padding: 12) {
                 LazyVGrid(columns: columns, spacing: 12) {
@@ -642,7 +669,7 @@ public struct ThemesView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     ZStack(alignment: .bottomLeading) {
                         Color.clear
-                            .frame(height: 86)
+                            .frame(height: 82)
                             .frame(maxWidth: .infinity)
                             .overlay {
                                 if let thumb = cachedThumb {
@@ -669,18 +696,21 @@ public struct ThemesView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(isSelected ? theme.accentColor : theme.cardBorderColor, lineWidth: isSelected ? 2.5 : 1)
+                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? theme.accentColor : theme.cardBorderColor,
+                                lineWidth: isSelected ? 2 : 1
+                            )
                             .allowsHitTesting(false)
                     )
 
                     HStack(spacing: 4) {
                         Text(item.displayName)
-                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(theme.fgOnBg1Color)
+                            .font(DotfilesTypography.secondary.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                         if isSelected {
@@ -692,7 +722,7 @@ public struct ThemesView: View {
                     }
                 }
             }
-            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 8))
+            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.paneRadius))
             .accessibilityLabel("\(item.displayName)\(isSelected ? ", selected" : "")")
             .task(id: item.fileURL) {
                 WallpaperThumbnailCache.shared.loadImage(for: item.fileURL, maxPixelSize: 360)
@@ -741,28 +771,28 @@ public struct ThemesView: View {
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: "photo.badge.plus")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(theme.accentForegroundColor)
                     .accessibilityHidden(true)
                 Text("Add Wallpaper")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.control)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                 Text("Drop or browse")
-                    .font(.caption2)
+                    .font(.system(size: 10.5))
                     .foregroundStyle(theme.fgMutedColor)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 108)
+            .frame(height: 104)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
                     .fill(theme.bgColor.opacity(0.65))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
                     .strokeBorder(theme.cardBorderColor, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             )
         }
-        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 8))
+        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.paneRadius))
         .accessibilityLabel("Add wallpaper to theme")
     }
 
@@ -783,7 +813,7 @@ public struct ThemesView: View {
                                 .font(.caption)
                                 .accessibilityHidden(true)
                             Text(notice.message)
-                                .font(.caption)
+                                .font(DotfilesTypography.secondary)
                                 .foregroundStyle(theme.fgOnBgDimColor)
                                 .lineLimit(2)
                             Spacer()
@@ -844,7 +874,7 @@ public struct ThemesView: View {
                         }
                     }
                 }
-                .padding(.horizontal, DotfilesDesignTokens.pagePadding)
+                .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
                 .padding(.vertical, 9)
                 .background(theme.bgDimColor)
             }

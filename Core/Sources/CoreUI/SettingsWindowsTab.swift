@@ -25,22 +25,23 @@ extension SettingsView {
             return actions.isEmpty ? nil : (category, actions)
         }
 
-        return VStack(alignment: .leading, spacing: DotfilesDesignTokens.sectionSpacing) {
+        return VStack(alignment: .leading, spacing: DotfilesDesignTokens.detailSectionSpacing) {
             configErrorSection
 
             cardSection("Behavior") {
                 toggleRow(
                     "Enable Window Manager",
+                    systemImage: "macwindow.on.rectangle",
                     isOn: Binding(
                         get: { model.config.windows.enabled },
                         set: { model.config.windows.enabled = $0; model.commit() }
                     )
                 )
 
-                cardDivider
-
                 toggleRow(
                     "Drag-to-Snap at Screen Edges",
+                    systemImage: "arrow.up.and.down.and.arrow.left.and.right",
+                    showsTopDivider: true,
                     isOn: Binding(
                         get: { model.config.windows.dragSnapEnabled },
                         set: { model.config.windows.dragSnapEnabled = $0; model.commit() }
@@ -48,43 +49,45 @@ extension SettingsView {
                 )
                 .disabled(!windowsEnabled)
 
-                cardDivider
-
-                HStack(alignment: .center, spacing: 10) {
-                    Text("Window Gap")
-                        .font(.body)
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Spacer(minLength: 8)
-                    Text("\(model.config.windows.gapPx) px")
-                        .font(.system(.callout, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.fgMutedColor)
-                        .frame(minWidth: 46, alignment: .trailing)
-                    Stepper(
-                        "",
-                        value: Binding(
-                            get: { model.config.windows.gapPx },
-                            set: { newVal in
-                                let clamped = WindowsConfig.clampGapPx(newVal)
-                                if model.config.windows.gapPx != clamped {
-                                    model.config.windows.gapPx = clamped
-                                    model.commit()
+                DotfilesSettingRow(
+                    "Window Gap",
+                    systemImage: "rectangle.split.2x1",
+                    showsTopDivider: true,
+                    theme: theme
+                ) {
+                    HStack(spacing: 10) {
+                        Text("\(model.config.windows.gapPx) px")
+                            .font(DotfilesTypography.mono)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.fgMutedColor)
+                            .frame(minWidth: 46, alignment: .trailing)
+                        Stepper(
+                            "",
+                            value: Binding(
+                                get: { model.config.windows.gapPx },
+                                set: { newVal in
+                                    let clamped = WindowsConfig.clampGapPx(newVal)
+                                    if model.config.windows.gapPx != clamped {
+                                        model.config.windows.gapPx = clamped
+                                        model.commit()
+                                    }
                                 }
-                            }
-                        ),
-                        in: 0...64,
-                        step: 2
-                    )
-                    .labelsHidden()
-                    .accessibilityLabel("Window Gap pixels")
+                            ),
+                            in: 0...64,
+                            step: 2
+                        )
+                        .labelsHidden()
+                        .accessibilityLabel("Window Gap pixels")
+                    }
                 }
                 .disabled(!windowsEnabled)
             }
 
             cardSection("macOS Desktops") {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: 10) {
                         Image(systemName: needsMoveWindowConfig ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(
                                 needsMoveWindowConfig
                                     ? theme.statusForegroundColor(for: .orange)
@@ -98,11 +101,11 @@ extension SettingsView {
                                     ? "Move Window to Previous / Next Desktop needs macOS Space shortcuts enabled."
                                     : "Move Window to Previous / Next Desktop is ready."
                             )
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(theme.fgOnBg1Color)
+                            .font(DotfilesTypography.bodyMedium)
+                            .foregroundStyle(theme.fgOnSurfaceRaisedColor)
 
                             Text("Uses macOS Space shortcuts directly, or a background helper if Move Left / Right a Space is unassigned.")
-                                .font(.caption)
+                                .font(DotfilesTypography.secondary)
                                 .foregroundStyle(theme.fgMutedColor)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -129,28 +132,29 @@ extension SettingsView {
                         .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                     }
                 }
+                .padding(.vertical, 8)
             }
 
             conflictSection(for: windowConflicts)
             macOSConflictSection(for: model.windowMacOSConflicts)
 
-            cardSection("Filter & Layout") {
+            cardSection("Filter & layout") {
                 DotfilesSearchContainer(
                     text: $model.actionSearchText,
                     placeholder: "Filter window actions…",
                     theme: theme
                 )
                 .accessibilityLabel("Filter window actions")
+                .padding(.vertical, 8)
 
-                cardDivider
-
-                HStack {
-                    Text("Keyboard Layout")
-                        .font(.body)
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Spacer()
+                DotfilesSettingRow(
+                    "Keyboard Layout",
+                    systemImage: "keyboard",
+                    showsTopDivider: true,
+                    theme: theme
+                ) {
                     Text(model.keyboardLayoutName)
-                        .font(.caption)
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgMutedColor)
                 }
             }
@@ -163,10 +167,10 @@ extension SettingsView {
                             .foregroundStyle(theme.fgMutedColor)
                             .accessibilityHidden(true)
                         Text("No Matching Actions")
-                            .font(.headline)
-                            .foregroundStyle(theme.fgOnBg1Color)
+                            .font(DotfilesTypography.pageTitle)
+                            .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                         Text("No window or desktop actions match \"\(query)\".")
-                            .font(.callout)
+                            .font(DotfilesTypography.body)
                             .foregroundStyle(theme.fgMutedColor)
                         Button("Clear Filter") {
                             model.actionSearchText = ""
@@ -179,7 +183,7 @@ extension SettingsView {
                 ForEach(filteredCategories, id: \.0.id) { category, actions in
                     let isCollapsed = query.isEmpty && model.collapsedCategories.contains(category)
 
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Button {
                             guard query.isEmpty else { return }
                             DotfilesMotion.withReducedMotion(
@@ -193,22 +197,22 @@ extension SettingsView {
                                 }
                             }
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 if query.isEmpty {
                                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                                        .font(.caption2.weight(.bold))
+                                        .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(theme.fgMutedColor)
                                         .frame(width: 10)
                                         .accessibilityHidden(true)
                                 }
-                                DotfilesSectionHeader(category.displayName, theme: theme)
+                                DotfilesSectionHeader(category.displayName, style: .group, theme: theme)
                                 Spacer(minLength: 8)
                                 Text("\(actions.count)")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(DotfilesTypography.secondary)
                                     .monospacedDigit()
                                     .foregroundStyle(theme.fgSubtleColor)
                             }
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 2)
                             .frame(minHeight: 24)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -224,15 +228,25 @@ extension SettingsView {
                         .accessibilityHint(query.isEmpty ? (isCollapsed ? "Expand category" : "Collapse category") : "")
 
                         if !isCollapsed {
-                            DotfilesCardSurface(theme: theme, padding: 14) {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    ForEach(Array(actions.enumerated()), id: \.element) { idx, action in
-                                        if idx > 0 { cardDivider }
-                                        windowActionRow(action)
-                                            .disabled(!windowsEnabled)
-                                    }
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(actions.enumerated()), id: \.element) { idx, action in
+                                    if idx > 0 { cardDivider }
+                                    windowActionRow(action)
+                                        .padding(.vertical, 8)
+                                        .disabled(!windowsEnabled)
                                 }
                             }
+                            .padding(.horizontal, DotfilesDesignTokens.rowHorizontalPadding)
+                            .padding(.vertical, 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                                    .fill(theme.surfaceRaisedColor)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                            )
                         }
                     }
                 }
@@ -257,23 +271,23 @@ extension SettingsView {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(action.displayName)
-                    .font(.body)
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.bodyMedium)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
 
                 if let conflict {
                     let others = otherConflictOwners(for: conflict, excluding: ownerLabel)
                     Label("Conflicts with \(others)", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(warningColor)
                 }
                 if let macOSConflict {
                     Label("Conflicts with macOS: \(macOSConflict)", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(warningColor)
                 }
                 if missingMissionControl {
                     Label("Disabled in macOS Keyboard Shortcuts", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(warningColor)
                 }
             }

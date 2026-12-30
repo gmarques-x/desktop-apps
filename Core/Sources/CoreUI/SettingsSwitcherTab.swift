@@ -10,13 +10,14 @@ extension SettingsView {
         let switcherEnabled = model.config.switcher.enabled
         let switcherConflicts = model.conflicts.filter { $0.owners.contains("Window Switcher") }
 
-        return VStack(alignment: .leading, spacing: DotfilesDesignTokens.sectionSpacing) {
+        return VStack(alignment: .leading, spacing: DotfilesDesignTokens.detailSectionSpacing) {
             configErrorSection
 
-            cardSection("Cmd+Tab Window Switcher") {
+            cardSection("Window switcher") {
                 toggleRow(
-                    "Enable Per-Window Switcher",
+                    "Switch windows with ⌘ Tab",
                     subtitle: "Replace stock Cmd+Tab with a live per-window thumbnail switcher.",
+                    systemImage: "rectangle.3.group",
                     isOn: Binding(
                         get: { model.config.switcher.enabled },
                         set: { model.config.switcher.enabled = $0; model.commit() }
@@ -27,7 +28,7 @@ extension SettingsView {
             conflictSection(for: switcherConflicts)
             macOSConflictSection(for: model.switcherMacOSConflicts)
 
-            cardSection("Window Scope") {
+            cardSection("Window scope") {
                 toggleRow(
                     "Include Windows on Other macOS Desktops",
                     isOn: Binding(
@@ -36,40 +37,36 @@ extension SettingsView {
                     )
                 )
 
-                cardDivider
-
                 toggleRow(
                     "Include Minimized Windows",
+                    showsTopDivider: true,
                     isOn: Binding(
                         get: { model.config.switcher.includeMinimized },
                         set: { model.config.switcher.includeMinimized = $0; model.commit() }
                     )
                 )
 
-                cardDivider
-
                 toggleRow(
                     "Include Hidden Apps",
+                    showsTopDivider: true,
                     isOn: Binding(
                         get: { model.config.switcher.includeHidden },
                         set: { model.config.switcher.includeHidden = $0; model.commit() }
                     )
                 )
 
-                cardDivider
-
                 toggleRow(
                     "Include Running Apps Without Open Windows",
+                    showsTopDivider: true,
                     isOn: Binding(
                         get: { model.config.switcher.includeWindowlessApps },
                         set: { model.config.switcher.includeWindowlessApps = $0; model.commit() }
                     )
                 )
 
-                cardDivider
-
                 toggleRow(
                     "Show App Icons on Cards",
+                    showsTopDivider: true,
                     isOn: Binding(
                         get: { model.config.switcher.showAppIcons },
                         set: { model.config.switcher.showAppIcons = $0; model.commit() }
@@ -78,88 +75,83 @@ extension SettingsView {
             }
             .disabled(!switcherEnabled)
 
-            cardSection("Layout & Card Preview") {
-                HStack(alignment: .center, spacing: 10) {
-                    Text("Card Preview Width")
-                        .font(.body)
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Spacer(minLength: 8)
-                    Slider(
-                        value: Binding(
-                            get: { Double(model.config.switcher.thumbnailWidth) },
-                            set: { newVal in
-                                let clamped = SwitcherConfig.clampThumbnailWidth(Int(newVal.rounded()))
-                                if model.config.switcher.thumbnailWidth != clamped {
-                                    model.config.switcher.thumbnailWidth = clamped
-                                    model.commitDebounced()
+            cardSection("Layout & card preview") {
+                DotfilesSettingRow("Card Preview Width", theme: theme) {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(model.config.switcher.thumbnailWidth) },
+                                set: { newVal in
+                                    let clamped = SwitcherConfig.clampThumbnailWidth(Int(newVal.rounded()))
+                                    if model.config.switcher.thumbnailWidth != clamped {
+                                        model.config.switcher.thumbnailWidth = clamped
+                                        model.commitDebounced()
+                                    }
                                 }
-                            }
-                        ),
-                        in: 180...360,
-                        step: 10
-                    )
-                    .frame(minWidth: 140, maxWidth: 200)
-                    .accessibilityLabel("Card Preview Width")
+                            ),
+                            in: 180...360,
+                            step: 10
+                        )
+                        .frame(minWidth: 130, maxWidth: 185)
+                        .accessibilityLabel("Card Preview Width")
 
-                    Text("\(model.config.switcher.thumbnailWidth) pt")
-                        .font(.system(.callout, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.fgMutedColor)
-                        .frame(minWidth: 52, alignment: .trailing)
+                        Text("\(model.config.switcher.thumbnailWidth) pt")
+                            .font(DotfilesTypography.mono)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.fgMutedColor)
+                            .frame(minWidth: 50, alignment: .trailing)
 
-                    Stepper(
-                        "",
-                        value: Binding(
-                            get: { model.config.switcher.thumbnailWidth },
-                            set: { newVal in
-                                let clamped = SwitcherConfig.clampThumbnailWidth(newVal)
-                                if model.config.switcher.thumbnailWidth != clamped {
-                                    model.config.switcher.thumbnailWidth = clamped
-                                    model.commit()
+                        Stepper(
+                            "",
+                            value: Binding(
+                                get: { model.config.switcher.thumbnailWidth },
+                                set: { newVal in
+                                    let clamped = SwitcherConfig.clampThumbnailWidth(newVal)
+                                    if model.config.switcher.thumbnailWidth != clamped {
+                                        model.config.switcher.thumbnailWidth = clamped
+                                        model.commit()
+                                    }
                                 }
-                            }
-                        ),
-                        in: 180...360,
-                        step: 10
-                    )
-                    .labelsHidden()
-                    .accessibilityLabel("Card Preview Width points")
+                            ),
+                            in: 180...360,
+                            step: 10
+                        )
+                        .labelsHidden()
+                        .accessibilityLabel("Card Preview Width points")
+                    }
                 }
 
-                cardDivider
-
-                HStack(alignment: .center, spacing: 10) {
-                    Text("Max Columns")
-                        .font(.body)
-                        .foregroundStyle(theme.fgOnBg1Color)
-                    Spacer(minLength: 8)
-                    Text("\(model.config.switcher.maxColumns)")
-                        .font(.system(.callout, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.fgMutedColor)
-                        .frame(minWidth: 24, alignment: .trailing)
-                    Stepper(
-                        "",
-                        value: Binding(
-                            get: { model.config.switcher.maxColumns },
-                            set: { newVal in
-                                let clamped = min(max(newVal, 3), 8)
-                                if model.config.switcher.maxColumns != clamped {
-                                    model.config.switcher.maxColumns = clamped
-                                    model.commit()
+                DotfilesSettingRow("Max Columns", showsTopDivider: true, theme: theme) {
+                    HStack(spacing: 10) {
+                        Text("\(model.config.switcher.maxColumns)")
+                            .font(DotfilesTypography.mono)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.fgMutedColor)
+                            .frame(minWidth: 24, alignment: .trailing)
+                        Stepper(
+                            "",
+                            value: Binding(
+                                get: { model.config.switcher.maxColumns },
+                                set: { newVal in
+                                    let clamped = min(max(newVal, 3), 8)
+                                    if model.config.switcher.maxColumns != clamped {
+                                        model.config.switcher.maxColumns = clamped
+                                        model.commit()
+                                    }
                                 }
-                            }
-                        ),
-                        in: 3...8,
-                        step: 1
-                    )
-                    .labelsHidden()
-                    .accessibilityLabel("Max Columns")
+                            ),
+                            in: 3...8,
+                            step: 1
+                        )
+                        .labelsHidden()
+                        .accessibilityLabel("Max Columns")
+                    }
                 }
 
                 cardDivider
 
                 switcherLivePreview
+                    .padding(.vertical, 8)
             }
             .disabled(!switcherEnabled)
         }
@@ -174,7 +166,7 @@ extension SettingsView {
 
         return VStack(alignment: .leading, spacing: 8) {
             Text("Live Preview")
-                .font(.caption.weight(.medium))
+                .font(DotfilesTypography.secondary.weight(.medium))
                 .foregroundStyle(theme.fgMutedColor)
 
             VStack(spacing: 8) {
@@ -249,7 +241,6 @@ extension SettingsView {
                 value: showIcons
             )
         }
-        .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Switcher card preview, width \(model.config.switcher.thumbnailWidth) points, app icons \(showIcons ? "shown" : "hidden")")
     }
@@ -350,7 +341,7 @@ extension SettingsView {
         .frame(width: width)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? theme.secondaryButtonFillColor(state: .idle, isActive: true) : theme.bg1Color)
+                .fill(isSelected ? theme.secondaryButtonFillColor(state: .idle, isActive: true) : theme.surfaceRaisedColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

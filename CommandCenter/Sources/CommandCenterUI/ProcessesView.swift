@@ -79,7 +79,7 @@ public struct ProcessesView: View {
                     Spacer(minLength: 8)
 
                     Text("\(list.count) of \(store.processes.count) processes")
-                        .font(.system(size: 11.5).monospacedDigit())
+                        .font(DotfilesTypography.statusBar.monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
                         .fixedSize()
@@ -232,7 +232,7 @@ public struct ProcessesView: View {
             store.toggleProcessSort(key: key)
         } label: {
             Text(title + arrow)
-                .font(.system(size: 11, weight: .semibold))
+                .font(DotfilesTypography.tableHeader.weight(active ? .semibold : .medium))
                 .foregroundStyle(active ? theme.cpuCopperForegroundColor : theme.fgMutedColor)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
                 .contentShape(Rectangle())
@@ -260,11 +260,11 @@ public struct ProcessesView: View {
                     )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(proc.name)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(DotfilesTypography.windowTitle)
                             .foregroundStyle(theme.fgOnBgDimColor)
                             .lineLimit(1)
                         Text("PID \(proc.pid) · PPID \(proc.ppid) · \(proc.arch)")
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(DotfilesTypography.mono)
                             .foregroundStyle(theme.fgMutedColor)
                     }
                     Spacer(minLength: 4)
@@ -370,7 +370,7 @@ public struct ProcessesView: View {
                         // Process Family (Parent, Children & Family Totals)
                         VStack(alignment: .leading, spacing: 7) {
                             HStack {
-                                CCSectionLabel("PROCESS FAMILY", theme: theme)
+                                CCSectionLabel("Process family", theme: theme)
                                 Spacer()
                                 if family.descendantCount > 0 {
                                     let isFilteringThisFamily = store.processFamilyFilterRootPID == proc.pid
@@ -474,7 +474,7 @@ public struct ProcessesView: View {
 
                         // Metadata
                         VStack(alignment: .leading, spacing: 6) {
-                            CCSectionLabel("METADATA", theme: theme)
+                            CCSectionLabel("Metadata", theme: theme)
                             metaLine("User", proc.user)
                             metaLine("Uptime", proc.uptime)
                             metaLine("Threads", "\(proc.threads)")
@@ -517,7 +517,7 @@ public struct ProcessesView: View {
 
                         // Open Files & Sockets
                         VStack(alignment: .leading, spacing: 6) {
-                            CCSectionLabel("OPEN FILES & SOCKETS", theme: theme)
+                            CCSectionLabel("Open files & sockets", theme: theme)
 
                             if store.selectedProcessOpenFiles.isEmpty {
                                 Text("No accessible descriptors or loading…")

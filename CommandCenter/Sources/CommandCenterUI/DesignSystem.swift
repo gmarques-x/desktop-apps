@@ -16,15 +16,21 @@ public enum CCDesign {
 
 public struct CCSectionLabel: View {
     let text: String
+    let style: DotfilesSectionHeader.Style
     let theme: DotfilesThemePalette
 
-    public init(_ text: String, theme: DotfilesThemePalette) {
+    public init(
+        _ text: String,
+        style: DotfilesSectionHeader.Style = .sidebar,
+        theme: DotfilesThemePalette
+    ) {
         self.text = text
+        self.style = style
         self.theme = theme
     }
 
     public var body: some View {
-        DotfilesSectionHeader(text, theme: theme)
+        DotfilesSectionHeader(text, style: style, theme: theme)
     }
 }
 
@@ -120,13 +126,13 @@ public struct CCQuietStatusLabel: View {
             return theme.statusForegroundColor(for: semantic)
         }()
 
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Circle()
                 .fill(dotColor)
-                .frame(width: 6, height: 6)
+                .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
                 .accessibilityHidden(true)
             Text(text)
-                .font(monospaced ? .system(size: 10.5, weight: .semibold, design: .monospaced) : .system(size: 11, weight: .medium))
+                .font(monospaced ? DotfilesTypography.mono : DotfilesTypography.controlCompact)
                 .foregroundStyle(textColor)
                 .lineLimit(1)
         }
@@ -406,13 +412,14 @@ public struct CCTableHeaderRow<Content: View>: View {
         HStack(spacing: 8) {
             content
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(DotfilesTypography.tableHeader)
         .foregroundStyle(theme.fgMutedColor)
         .padding(.horizontal, CCDesign.rowHorizontalPadding)
         .frame(height: CCDesign.tableHeaderHeight)
         .background(insideCard ? theme.cardTableHeaderBgColor : theme.tableHeaderBgColor)
         .overlay(alignment: .bottom) {
             DotfilesDivider(theme: theme)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -448,11 +455,11 @@ public struct CCEmptyState: View {
                 .foregroundStyle(theme.fgSubtleColor)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(DotfilesTypography.bodyMedium)
                 .foregroundStyle(theme.fgOnBg1Color)
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
                     .multilineTextAlignment(.center)
             }

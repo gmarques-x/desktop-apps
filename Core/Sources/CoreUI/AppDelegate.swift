@@ -65,6 +65,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var wakeObserver: NSObjectProtocol?
 
     private var signalSources: [DispatchSourceSignal] = []
+    private var wallpaperSnapshotTask: Task<Void, Never>?
+    private var wallpaperSnapshotGeneration: UInt64 = 0
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
@@ -317,6 +319,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func shutdownSubsystems() {
+        wallpaperSnapshotTask?.cancel()
+        wallpaperSnapshotTask = nil
         themeMonitor.stopWatching()
         KeyboardLayoutResolver.shared.stopObserving()
         configStore.stopWatching()
@@ -853,9 +857,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Settings & Themes Windows
 
+    private func refreshActiveThemeWallpaper(for palette: DotfilesThemePalette) {
+        wallpaperSnapshotTask?.cancel()
+        wallpaperSnapshotGeneration &+= 1
+        let generation = wallpaperSnapshotGeneration
+        let paletteID = palette.id
+        let store = themesModel?.store ?? ThemeCatalogStore()
+
+        wallpaperSnapshotTask = Task { @MainActor [weak self] in
+            let wallpaperURL: URL? = await Task.detached(priority: .utility) {
+                let snapshot = store.loadSnapshot()
+                return snapshot.selectedWallpaper(for: paletteID)?.fileURL
+                    ?? snapshot.selectedWallpaper(for: snapshot.activeThemeID)?.fileURL
+            }.value
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.wallpaperSnapshotGeneration == generation else {
+                return
+            }
+            if self.settingsModel?.activeThemeWallpaperURL != wallpaperURL {
+                self.settingsModel?.activeThemeWallpaperURL = wallpaperURL
+            }
+        }
+    }
+
     private func applyThemeToApplication(_ palette: DotfilesThemePalette) {
         NSApp.appearance = palette.nsAppearance
         settingsModel?.theme = palette
+        refreshActiveThemeWallpaper(for: palette)
         themesModel?.theme = palette
         toastPanel.updateTheme(palette)
         switcher?.updateTheme(palette)
@@ -885,7 +915,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             let created = ThemesViewModel(initialPalette: themeMonitor.palette)
             created.onThemeApplied = { [weak self] in
-                self?.themeMonitor.reloadNow()
+                guard let self else { return }
+                self.themeMonitor.reloadNow()
+                self.refreshActiveThemeWallpaper(for: self.themeMonitor.palette)
             }
             themesModel = created
             vm = created
@@ -922,6 +954,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func openSettingsWindow(tab: SettingsTab? = nil) {
         guard let vm = settingsModel else { return }
         themeMonitor.reloadNow()
+        refreshActiveThemeWallpaper(for: themeMonitor.palette)
         if let tab {
             vm.selectedTab = tab
         }

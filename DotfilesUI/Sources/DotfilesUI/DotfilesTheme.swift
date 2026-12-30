@@ -201,30 +201,35 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
 
     // MARK: - Shared Structural Tokens
 
-    public var dividerColor: Color { bg3Color.opacity(isDark ? 0.55 : 0.70) }
-    public var subtleDividerColor: Color { bg3Color.opacity(isDark ? 0.30 : 0.42) }
-    public var cardBorderColor: Color { bg3Color.opacity(isDark ? 0.68 : 0.78) }
-    /// Hover tint for list/table rows over `bgColor`.
-    public var rowHoverColor: Color { isDark ? bg1Color.opacity(0.75) : bgDimColor.opacity(0.80) }
-    /// Hover tint for sidebar rows and controls over `bgDimColor` (visible across all 14 dark & light palettes).
-    public var sidebarHoverColor: Color {
-        if isDark {
-            return bg1Color.opacity(0.90)
-        }
-        let bg1Delta = bg1SRGB.contrastRatio(against: bgDimSRGB)
-        let bg2Delta = bg2SRGB.contrastRatio(against: bgDimSRGB)
-        return bg1Delta >= bg2Delta ? bg1Color.opacity(0.92) : bg2Color.opacity(0.85)
-    }
-    /// Hover tint for interactive rows inside `bg1Color` cards (visible in both dark and light themes).
-    public var cardRowHoverColor: Color { bg2Color.opacity(isDark ? 0.72 : 0.62) }
+    /// Quiet hairline separator matching the restrained desktop suite rule (~11% ink over surface).
+    public var dividerColor: Color { fgColor.opacity(isDark ? 0.11 : 0.11) }
+    /// Quieter inner rule for stacked rows inside cards and grouped sections.
+    public var subtleDividerColor: Color { fgColor.opacity(isDark ? 0.075 : 0.08) }
+    /// Restrained border for cards, controls, and inputs.
+    public var cardBorderColor: Color { fgColor.opacity(isDark ? 0.12 : 0.13) }
+    /// Slightly stronger structural edge for sheets, popovers, and elevated chrome.
+    public var strongBorderColor: Color { fgColor.opacity(isDark ? 0.18 : 0.18) }
+    /// Hover wash for list/table rows over `bgColor`.
+    public var rowHoverColor: Color { fgColor.opacity(isDark ? 0.07 : 0.06) }
+    /// Hover wash for sidebar rows and controls over `bgDimColor` (visible across all 14 dark & light palettes).
+    public var sidebarHoverColor: Color { fgColor.opacity(isDark ? 0.075 : 0.065) }
+    /// Hover wash for interactive rows inside elevated cards (visible in both dark and light themes).
+    public var cardRowHoverColor: Color { fgColor.opacity(isDark ? 0.075 : 0.06) }
     /// Table header fill for tables on `bgColor`.
-    public var tableHeaderBgColor: Color { isDark ? bg1Color.opacity(0.60) : bgDimColor.opacity(0.85) }
-    /// Table header fill for tables nested inside `bg1Color` cards.
-    public var cardTableHeaderBgColor: Color { bg2Color.opacity(isDark ? 0.52 : 0.48) }
-    /// Active selection fill for sidebar navigation rows over `bgDimColor`.
+    public var tableHeaderBgColor: Color { bgDimColor.opacity(isDark ? 0.85 : 0.92) }
+    /// Table header fill for tables nested inside elevated cards.
+    public var cardTableHeaderBgColor: Color { fgColor.opacity(isDark ? 0.045 : 0.04) }
+    /// Soft accent selection fill for sidebar navigation rows over `bgDimColor`.
     public var sidebarSelectionBgColor: Color { accentColor.opacity(0.16) }
 
-    public func adaptiveShadowColor(darkOpacity: Double = 0.32, lightOpacity: Double = 0.14) -> Color {
+    /// Restrained elevated card/control surface derived from `bg` so light and dark palettes both lift cleanly.
+    public var surfaceRaisedColor: Color { surfaceRaisedSRGB.swiftUIColor }
+    public var nsSurfaceRaisedColor: NSColor { surfaceRaisedSRGB.nsColor }
+    public var nsDividerColor: NSColor { dividerSRGB.nsColor }
+    public var nsCardBorderColor: NSColor { cardBorderSRGB.nsColor }
+    public var nsStrongBorderColor: NSColor { strongBorderSRGB.nsColor }
+
+    public func adaptiveShadowColor(darkOpacity: Double = 0.28, lightOpacity: Double = 0.10) -> Color {
         Color.black.opacity(isDark ? darkOpacity : lightOpacity)
     }
 
@@ -289,6 +294,26 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
         return SRGBColor(hex: hex) ?? (isDark ? .white : .black)
     }
 
+    /// Elevated surface over `bgSRGB` (subtle lift in dark mode, clean light lift in light mode).
+    public var surfaceRaisedSRGB: SRGBColor {
+        bgSRGB.blended(toward: .white, fraction: isDark ? 0.045 : 0.66)
+    }
+
+    /// Quiet structural hairline color composited over `bgSRGB`.
+    public var dividerSRGB: SRGBColor {
+        fgSRGB.composited(over: bgSRGB, alpha: 0.11)
+    }
+
+    /// Restrained card/control border color composited over `bgSRGB`.
+    public var cardBorderSRGB: SRGBColor {
+        fgSRGB.composited(over: bgSRGB, alpha: isDark ? 0.12 : 0.13)
+    }
+
+    /// Stronger edge border color composited over `bgSRGB`.
+    public var strongBorderSRGB: SRGBColor {
+        fgSRGB.composited(over: bgSRGB, alpha: 0.18)
+    }
+
     private var extremeInkSRGB: SRGBColor { isDark ? .white : .black }
 
     // MARK: - Luminance-Safe Computed Tokens (>= 4.5:1 WCAG 2.1)
@@ -298,7 +323,15 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     }
 
     public var fgOnBg1SRGB: SRGBColor {
-        DotfilesContrast.ensureMinContrast(fgSRGB, against: [bg1SRGB], blendingToward: extremeInkSRGB)
+        DotfilesContrast.ensureMinContrast(
+            fgSRGB,
+            against: [bg1SRGB, surfaceRaisedSRGB],
+            blendingToward: extremeInkSRGB
+        )
+    }
+
+    public var fgOnSurfaceRaisedSRGB: SRGBColor {
+        DotfilesContrast.ensureMinContrast(fgSRGB, against: [surfaceRaisedSRGB], blendingToward: extremeInkSRGB)
     }
 
     public var fgOnBgDimSRGB: SRGBColor {
@@ -309,11 +342,12 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
         DotfilesContrast.ensureMinContrast(fgSRGB, against: [bg2SRGB], blendingToward: extremeInkSRGB)
     }
 
+    /// Contrast-safe soft-accent ink for active sidebar items over `bgDim` and the active accent wash.
     public var sidebarSelectionFgSRGB: SRGBColor {
         let activeOnDim = accentSRGB.composited(over: bgDimSRGB, alpha: 0.16)
         let activeOnDimStrong = accentSRGB.composited(over: bgDimSRGB, alpha: 0.18)
         return DotfilesContrast.ensureMinContrast(
-            fgSRGB,
+            accentSRGB,
             against: [bgDimSRGB, activeOnDim, activeOnDimStrong],
             blendingToward: extremeInkSRGB
         )
@@ -334,7 +368,7 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     public var fgMutedSRGB: SRGBColor {
         DotfilesContrast.ensureMinContrast(
             grey2SRGB,
-            against: [bgSRGB, bg1SRGB, bgDimSRGB],
+            against: [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB],
             blendingToward: fgSRGB
         )
     }
@@ -342,7 +376,7 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     public var fgSubtleSRGB: SRGBColor {
         DotfilesContrast.ensureMinContrast(
             greySRGB,
-            against: [bgSRGB, bg1SRGB, bgDimSRGB],
+            against: [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB],
             blendingToward: fgSRGB
         )
     }
@@ -356,24 +390,39 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     }
 
     public var accentForegroundSRGB: SRGBColor {
+        let activeOnDim = accentSRGB.composited(over: bgDimSRGB, alpha: 0.16)
+        let activeOnDimStrong = accentSRGB.composited(over: bgDimSRGB, alpha: 0.18)
+        return DotfilesContrast.ensureMinContrast(
+            accentSRGB,
+            against: [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB, activeOnDim, activeOnDimStrong],
+            blendingToward: extremeInkSRGB
+        )
+    }
+
+    /// WCAG 2.1 SC 1.4.11 (`>= 3.0:1`) keyboard focus ring color across all primary surfaces.
+    public var focusRingSRGB: SRGBColor {
         DotfilesContrast.ensureMinContrast(
             accentSRGB,
-            against: [bgSRGB, bg1SRGB, bgDimSRGB],
-            blendingToward: extremeInkSRGB
+            against: [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB],
+            blendingToward: extremeInkSRGB,
+            minRatio: 3.0
         )
     }
 
     public func statusForegroundSRGB(for semantic: DotfilesSemanticColor) -> SRGBColor {
         let base = semanticSRGB(for: semantic)
-        let pillOnBg = base.composited(over: bgSRGB, alpha: 0.15)
-        let pillOnBg1 = base.composited(over: bg1SRGB, alpha: 0.15)
-        let pillOnBgDim = base.composited(over: bgDimSRGB, alpha: 0.15)
-        var surfaces = [bgSRGB, bg1SRGB, bgDimSRGB, pillOnBg, pillOnBg1, pillOnBgDim]
+        let bases = [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB]
+        var surfaces = bases
+        for surface in bases {
+            surfaces.append(base.composited(over: surface, alpha: 0.12))
+            surfaces.append(base.composited(over: surface, alpha: 0.15))
+        }
         if semantic == .neutral {
             surfaces.append(bg2SRGB)
-            surfaces.append(bg2SRGB.composited(over: bgSRGB, alpha: 0.72))
-            surfaces.append(bg2SRGB.composited(over: bg1SRGB, alpha: 0.72))
-            surfaces.append(bg2SRGB.composited(over: bgDimSRGB, alpha: 0.72))
+            for surface in bases {
+                surfaces.append(bg2SRGB.composited(over: surface, alpha: 0.72))
+                surfaces.append(fgSRGB.composited(over: surface, alpha: 0.07))
+            }
         }
         return DotfilesContrast.ensureMinContrast(
             base,
@@ -382,11 +431,11 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
         )
     }
 
-    /// WCAG 2.1 SC 1.4.11 (`>= 3.0:1`) non-text graphic/chart stroke color across `bg`, `bg1`, and `bgDim`.
+    /// WCAG 2.1 SC 1.4.11 (`>= 3.0:1`) non-text graphic/chart stroke color across `bg`, `bg1`, `bgDim`, and `surfaceRaised`.
     public func chartStrokeSRGB(for semantic: DotfilesSemanticColor) -> SRGBColor {
         DotfilesContrast.ensureMinContrast(
             semanticSRGB(for: semantic),
-            against: [bgSRGB, bg1SRGB, bgDimSRGB],
+            against: [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB],
             blendingToward: extremeInkSRGB,
             minRatio: 3.0
         )
@@ -398,14 +447,22 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
 
     // MARK: - Interactive Button Contrast Tokens (>= 4.5:1 across idle/hover/pressed)
 
+    private var primaryButtonBaseSRGB: SRGBColor {
+        if !isDark && accentSRGB.relativeLuminance > 0.30 {
+            return accentSRGB.blended(toward: fgSRGB, fraction: 0.18)
+        }
+        return accentSRGB
+    }
+
     public func primaryButtonFillSRGB(state: DotfilesButtonState) -> SRGBColor {
+        let base = primaryButtonBaseSRGB
         switch state {
         case .idle:
-            return accentSRGB
+            return base
         case .hovered:
-            return accentSRGB.blended(toward: isDark ? bg1SRGB : .black, fraction: 0.10)
+            return base.blended(toward: isDark ? bg1SRGB : .black, fraction: 0.10)
         case .pressed:
-            return accentSRGB.blended(toward: isDark ? bgDimSRGB : .black, fraction: 0.18)
+            return base.blended(toward: isDark ? bgDimSRGB : .black, fraction: 0.18)
         }
     }
 
@@ -437,15 +494,15 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     public func secondaryButtonFillSRGB(state: DotfilesButtonState, isActive: Bool) -> SRGBColor {
         if isActive {
             switch state {
-            case .idle: return accentSRGB.composited(over: bg1SRGB, alpha: 0.16)
-            case .hovered: return accentSRGB.composited(over: bg1SRGB, alpha: 0.22)
-            case .pressed: return accentSRGB.composited(over: bg1SRGB, alpha: 0.28)
+            case .idle: return accentSRGB.composited(over: surfaceRaisedSRGB, alpha: 0.16)
+            case .hovered: return accentSRGB.composited(over: surfaceRaisedSRGB, alpha: 0.22)
+            case .pressed: return accentSRGB.composited(over: surfaceRaisedSRGB, alpha: 0.28)
             }
         }
         switch state {
-        case .idle: return bg1SRGB
-        case .hovered: return bg2SRGB
-        case .pressed: return bg3SRGB
+        case .idle: return surfaceRaisedSRGB
+        case .hovered: return fgSRGB.composited(over: surfaceRaisedSRGB, alpha: isDark ? 0.08 : 0.065)
+        case .pressed: return fgSRGB.composited(over: surfaceRaisedSRGB, alpha: isDark ? 0.14 : 0.11)
         }
     }
 
@@ -456,28 +513,31 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
             secondaryButtonFillSRGB(state: .pressed, isActive: isActive),
         ]
         return DotfilesContrast.ensureMinContrast(
-            fgSRGB,
+            isActive ? accentSRGB : fgSRGB,
             against: surfaces,
             blendingToward: extremeInkSRGB
         )
     }
 
     public func dangerSubtleFillSRGB(state: DotfilesButtonState, over surface: SRGBColor? = nil) -> SRGBColor {
-        let base = surface ?? bg1SRGB
+        let base = surface ?? surfaceRaisedSRGB
         switch state {
-        case .idle: return redSRGB.composited(over: base, alpha: 0.15)
-        case .hovered: return redSRGB.composited(over: base, alpha: 0.22)
-        case .pressed: return redSRGB.composited(over: base, alpha: 0.28)
+        case .idle: return redSRGB.composited(over: base, alpha: 0.13)
+        case .hovered: return redSRGB.composited(over: base, alpha: 0.20)
+        case .pressed: return redSRGB.composited(over: base, alpha: 0.26)
         }
     }
 
     public var dangerSubtleForegroundSRGB: SRGBColor {
-        let bases = [bgSRGB, bg1SRGB, bgDimSRGB]
+        let bases = [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB]
         let tintedSurfaces = bases.flatMap { base in
             [
                 dangerSubtleFillSRGB(state: .idle, over: base),
                 dangerSubtleFillSRGB(state: .hovered, over: base),
                 dangerSubtleFillSRGB(state: .pressed, over: base),
+                redSRGB.composited(over: base, alpha: 0.15),
+                redSRGB.composited(over: base, alpha: 0.22),
+                redSRGB.composited(over: base, alpha: 0.28),
             ]
         }
         return DotfilesContrast.ensureMinContrast(
@@ -497,16 +557,18 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
         }
         switch state {
         case .idle: return nil
-        case .hovered: return bg2SRGB.composited(over: bgSRGB, alpha: 0.75)
-        case .pressed: return bg2SRGB.composited(over: bgSRGB, alpha: 0.90)
+        case .hovered: return fgSRGB.composited(over: bgSRGB, alpha: isDark ? 0.08 : 0.065)
+        case .pressed: return fgSRGB.composited(over: bgSRGB, alpha: isDark ? 0.13 : 0.11)
         }
     }
 
     public func ghostButtonForegroundSRGB(isActive: Bool) -> SRGBColor {
-        let bases = [bgSRGB, bg1SRGB, bgDimSRGB]
+        let bases = [bgSRGB, bg1SRGB, bgDimSRGB, surfaceRaisedSRGB]
         if isActive {
             let activeSurfaces = bases.flatMap { base in
                 [
+                    accentSRGB.composited(over: base, alpha: 0.12),
+                    accentSRGB.composited(over: base, alpha: 0.15),
                     accentSRGB.composited(over: base, alpha: 0.16),
                     accentSRGB.composited(over: base, alpha: 0.22),
                     accentSRGB.composited(over: base, alpha: 0.28),
@@ -522,6 +584,8 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
             [
                 bg2SRGB.composited(over: base, alpha: 0.75),
                 bg2SRGB.composited(over: base, alpha: 0.90),
+                fgSRGB.composited(over: base, alpha: isDark ? 0.08 : 0.065),
+                fgSRGB.composited(over: base, alpha: isDark ? 0.13 : 0.11),
             ]
         }
         return DotfilesContrast.ensureMinContrast(
@@ -573,6 +637,7 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
 
     public var fgOnBgColor: Color { fgOnBgSRGB.swiftUIColor }
     public var fgOnBg1Color: Color { fgOnBg1SRGB.swiftUIColor }
+    public var fgOnSurfaceRaisedColor: Color { fgOnSurfaceRaisedSRGB.swiftUIColor }
     public var fgOnBg2Color: Color { fgOnBg2SRGB.swiftUIColor }
     public var fgOnBgDimColor: Color { fgOnBgDimSRGB.swiftUIColor }
     public var sidebarSelectionFgColor: Color { sidebarSelectionFgSRGB.swiftUIColor }
@@ -583,9 +648,11 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     public var fgSubtleColor: Color { fgSubtleSRGB.swiftUIColor }
     public var gutterColor: Color { gutterSRGB.swiftUIColor }
     public var accentForegroundColor: Color { accentForegroundSRGB.swiftUIColor }
+    public var focusRingColor: Color { focusRingSRGB.swiftUIColor }
 
     public var nsFgOnBgColor: NSColor { fgOnBgSRGB.nsColor }
     public var nsFgOnBg1Color: NSColor { fgOnBg1SRGB.nsColor }
+    public var nsFgOnSurfaceRaisedColor: NSColor { fgOnSurfaceRaisedSRGB.nsColor }
     public var nsFgOnBg2Color: NSColor { fgOnBg2SRGB.nsColor }
     public var nsFgOnBgDimColor: NSColor { fgOnBgDimSRGB.nsColor }
     public var nsFgOnSelectionColor: NSColor { fgOnSelectionSRGB.nsColor }
@@ -595,6 +662,7 @@ public struct DotfilesThemePalette: Codable, Equatable, Sendable {
     public var nsFgSubtleColor: NSColor { fgSubtleSRGB.nsColor }
     public var nsGutterColor: NSColor { gutterSRGB.nsColor }
     public var nsAccentForegroundColor: NSColor { accentForegroundSRGB.nsColor }
+    public var nsFocusRingColor: NSColor { focusRingSRGB.nsColor }
 
     public func statusForegroundColor(for semantic: DotfilesSemanticColor) -> Color {
         statusForegroundSRGB(for: semantic).swiftUIColor

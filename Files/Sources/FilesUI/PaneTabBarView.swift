@@ -134,7 +134,11 @@ public struct PaneTabBarView: View {
                         )
 
                     Text(title)
-                        .font(.system(size: isCompactQuad ? 11 : 11.5, weight: isSelected ? .semibold : .regular))
+                        .font(
+                            isCompactQuad
+                                ? .system(size: 11, weight: isSelected ? .semibold : .medium)
+                                : (isSelected ? DotfilesTypography.controlStrong : DotfilesTypography.control)
+                        )
                         .foregroundStyle(
                             isSelected
                                 ? (isActivePane ? theme.fgOnBgColor : theme.fgOnBgDimColor)
@@ -174,25 +178,25 @@ public struct PaneTabBarView: View {
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                 .fill(
                     isSelected
-                        ? (isActivePane ? theme.bgColor : theme.bg1Color.opacity(0.85))
+                        ? (isActivePane ? theme.bgColor : theme.surfaceRaisedColor)
                         : (isHovered ? theme.sidebarHoverColor : Color.clear)
                 )
         )
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                 .strokeBorder(
-                    isSelected
-                        ? (isActivePane ? theme.accentColor.opacity(0.55) : theme.cardBorderColor)
-                        : Color.clear,
+                    isSelected ? theme.cardBorderColor : Color.clear,
                     lineWidth: 1
                 )
+                .allowsHitTesting(false)
         )
-        .overlay(alignment: .bottom) {
-            if isSelected && isActivePane {
+        .overlay(alignment: .top) {
+            if isSelected {
                 Capsule()
-                    .fill(theme.accentColor)
+                    .fill(isActivePane ? theme.accentColor : theme.fgSubtleColor.opacity(0.45))
                     .frame(height: 2)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 6)
+                    .allowsHitTesting(false)
             }
         }
         .onHover { hovering in

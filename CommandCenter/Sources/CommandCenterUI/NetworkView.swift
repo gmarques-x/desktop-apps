@@ -19,27 +19,27 @@ public struct NetworkView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     // 1. Live Throughput Summary & History (Primary)
                     liveThroughputSection
-                        .padding(.horizontal, CCDesign.pagePadding)
-                        .padding(.vertical, 14)
+                        .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
+                        .padding(.vertical, 16)
 
                     DotfilesDivider(theme: theme)
 
                     // Keep the speed test reachable above long socket lists.
                     secondarySpeedTestSection
-                        .padding(.horizontal, CCDesign.pagePadding)
+                        .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
                         .padding(.vertical, 14)
 
                     DotfilesDivider(theme: theme)
 
                     // 2. Top Bandwidth Processes (Primary)
                     topBandwidthSection(isCompact: isCompactTable)
-                        .padding(.top, 12)
+                        .padding(.top, 14)
 
                     DotfilesDivider(theme: theme)
 
                     // 3. Listening Ports & Active Sockets (Primary)
                     listeningPortsSection(isCompact: isCompactTable)
-                        .padding(.top, 12)
+                        .padding(.top, 14)
 
                     DotfilesDivider(theme: theme)
 
@@ -162,7 +162,7 @@ public struct NetworkView: View {
                     bandwidthSortChips
                 }
             }
-            .padding(.horizontal, CCDesign.pagePadding)
+            .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
             .padding(.bottom, 8)
 
             if list.isEmpty {
@@ -209,12 +209,9 @@ public struct NetworkView: View {
 
     private func bandwidthHeaderTitle(aggDown: Double, aggUp: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Top Bandwidth Processes")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(theme.fgOnBgColor)
+            DotfilesSectionHeader("Top bandwidth processes", style: .group, theme: theme)
             Text(String(format: "Aggregate: ↓ %.1f · ↑ %.1f Mbps (via nettop)", aggDown, aggUp))
-                .font(.system(size: 11, design: .monospaced))
-                .monospacedDigit()
+                .font(DotfilesTypography.mono.monospacedDigit())
                 .foregroundStyle(theme.fgMutedColor)
         }
     }
@@ -243,19 +240,17 @@ public struct NetworkView: View {
         return VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Listening Ports & Active Sockets")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBgColor)
+                    DotfilesSectionHeader("Listening ports & active sockets", style: .group, theme: theme)
                     Text("Local servers, databases, and active TCP/UDP endpoints")
-                        .font(.system(size: 11))
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgMutedColor)
                 }
                 Spacer()
                 Text("\(list.count) sockets")
-                    .font(.system(size: 11.5).monospacedDigit())
+                    .font(DotfilesTypography.statusBar.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
             }
-            .padding(.horizontal, CCDesign.pagePadding)
+            .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
             .padding(.bottom, 8)
 
             if list.isEmpty {
@@ -327,13 +322,11 @@ public struct NetworkView: View {
                             .foregroundStyle(theme.fgMutedColor)
                             .frame(width: 12)
                             .accessibilityHidden(true)
-                        Text("Speed Test (networkQuality)")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(theme.fgOnBgColor)
+                        DotfilesSectionHeader("Speed test (networkQuality)", style: .group, theme: theme)
                         CCQuietStatusLabel(st.phase.rawValue, semantic: phaseSemantic, theme: theme)
                         if let ts = st.lastRunTimestamp {
                             Text("· \(ts)")
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(DotfilesTypography.mono)
                                 .foregroundStyle(theme.fgSubtleColor)
                         }
                     }
@@ -371,32 +364,38 @@ public struct NetworkView: View {
                 }
                 .frame(height: 4)
 
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 155, maximum: 280), spacing: 12, alignment: .top)],
-                    spacing: 8
-                ) {
-                    speedStat(
-                        title: "Download",
-                        value: st.downloadMbps.map { ByteFormatters.mbps($0) } ?? "—",
-                        sub: st.downloadPeakMbps > 0 ? String(format: "Peak %.1f Mbps", st.downloadPeakMbps) : "Not run yet"
-                    )
-                    speedStat(
-                        title: "Upload",
-                        value: st.uploadMbps.map { ByteFormatters.mbps($0) } ?? "—",
-                        sub: st.uploadPeakMbps > 0 ? String(format: "Peak %.1f Mbps", st.uploadPeakMbps) : "Not run yet"
-                    )
-                    speedStat(
-                        title: "Base Latency",
-                        value: st.baseRTTMs.map { String(format: "%.1f ms", $0) } ?? "—",
-                        sub: st.loadedRTTMs.map { String(format: "Loaded %.1f ms", $0) } ?? "Loaded —"
-                    )
-                    speedStat(
-                        title: "Responsiveness",
-                        value: st.responsivenessRPM.map { "\($0) RPM" } ?? "—",
-                        sub: (st.downloadRPM != nil || st.uploadRPM != nil)
-                            ? "DL \(st.downloadRPM.map(String.init) ?? "—") · UL \(st.uploadRPM.map(String.init) ?? "—")"
-                            : "Idle"
-                    )
+                DotfilesCardSurface(theme: theme, padding: 12) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 155, maximum: 280), spacing: 14, alignment: .top)],
+                        spacing: 10
+                    ) {
+                        DotfilesMetricColumn(
+                            label: "Download",
+                            value: st.downloadMbps.map { ByteFormatters.mbps($0) } ?? "—",
+                            subtitle: st.downloadPeakMbps > 0 ? String(format: "Peak %.1f Mbps", st.downloadPeakMbps) : "Not run yet",
+                            theme: theme
+                        )
+                        DotfilesMetricColumn(
+                            label: "Upload",
+                            value: st.uploadMbps.map { ByteFormatters.mbps($0) } ?? "—",
+                            subtitle: st.uploadPeakMbps > 0 ? String(format: "Peak %.1f Mbps", st.uploadPeakMbps) : "Not run yet",
+                            theme: theme
+                        )
+                        DotfilesMetricColumn(
+                            label: "Base Latency",
+                            value: st.baseRTTMs.map { String(format: "%.1f ms", $0) } ?? "—",
+                            subtitle: st.loadedRTTMs.map { String(format: "Loaded %.1f ms", $0) } ?? "Loaded —",
+                            theme: theme
+                        )
+                        DotfilesMetricColumn(
+                            label: "Responsiveness",
+                            value: st.responsivenessRPM.map { "\($0) RPM" } ?? "—",
+                            subtitle: (st.downloadRPM != nil || st.uploadRPM != nil)
+                                ? "DL \(st.downloadRPM.map(String.init) ?? "—") · UL \(st.uploadRPM.map(String.init) ?? "—")"
+                                : "Idle",
+                            theme: theme
+                        )
+                    }
                 }
 
                 if let err = st.errorMessage {
@@ -408,27 +407,10 @@ public struct NetworkView: View {
                 let ifaceLabel = st.interfaceName ?? store.telemetry.network.displayInterfaceBadge
                 let endpointLabel = st.endpointName ?? "Apple networkQuality"
                 Text("Interface: \(ifaceLabel) · Endpoint: \(endpointLabel)")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(DotfilesTypography.mono)
                     .foregroundStyle(theme.fgSubtleColor)
             }
         }
-    }
-
-    private func speedStat(title: String, value: String, sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 10.5))
-                .foregroundStyle(theme.fgMutedColor)
-            Text(value)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(theme.fgOnBgColor)
-            Text(sub)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(theme.fgSubtleColor)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 

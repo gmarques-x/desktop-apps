@@ -98,7 +98,7 @@ public struct LogsView: View {
                             ? "\(displayGroups.count) groups (\(rawEntries.count) logs)"
                             : "\(rawEntries.count) of \(store.logs.count) logs"
                     )
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(DotfilesTypography.statusBar.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
                     .fixedSize()
@@ -304,15 +304,19 @@ public struct LogsView: View {
 
             ScrollView(.vertical, showsIndicators: true) {
                 Text(entry.message)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.mono)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 82)
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.bg1Color))
-            .overlay(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).strokeBorder(theme.subtleDividerColor, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous).fill(theme.surfaceRaisedColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
 
             HStack(spacing: 16) {
                 detailMeta("Subsystem", entry.subsystem)

@@ -157,7 +157,7 @@ public struct NotesTableView: View {
         )
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                .fill(theme.bg1Color)
+                .fill(theme.surfaceRaisedColor)
         )
         .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
         .overlay(

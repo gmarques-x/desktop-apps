@@ -813,7 +813,7 @@ public struct EmbeddedEditorView: View {
                 .onHover { copyHoverModel.isHovered = $0 }
 
                 Text(model.displayPath)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(DotfilesTypography.mono)
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -823,9 +823,10 @@ public struct EmbeddedEditorView: View {
             }
             .padding(.horizontal, 8)
             .frame(height: DotfilesDesignTokens.tableHeaderHeight)
-            .background(reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.55))
+            .background(theme.bgColor)
             .overlay(alignment: .bottom) {
                 DotfilesDivider(theme: theme, subtle: true)
+                    .allowsHitTesting(false)
             }
 
             if model.isFindBarVisible {
@@ -967,8 +968,9 @@ public struct EmbeddedEditorView: View {
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
                 .strokeBorder(
                     isFocused ? theme.accentColor.opacity(0.65) : theme.cardBorderColor,
-                    lineWidth: isFocused ? 1.25 : 1
+                    lineWidth: isFocused ? 1.5 : 1
                 )
+                .allowsHitTesting(false)
         )
         .background(
             EditorPaneActivationOverlay(isEnabled: onActivate != nil) {
@@ -1008,13 +1010,13 @@ public struct EmbeddedEditorView: View {
             statusColor = theme.statusForegroundColor(for: .green)
         }
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             Text("Ln \(model.cursorLine), Col \(model.cursorColumn)")
-                .font(.system(size: 10.5).monospacedDigit())
+                .font(DotfilesTypography.statusBar.monospacedDigit())
                 .foregroundStyle(theme.fgMutedColor)
 
             Text("\(model.lineCount) lines")
-                .font(.system(size: 10.5).monospacedDigit())
+                .font(DotfilesTypography.statusBar.monospacedDigit())
                 .foregroundStyle(theme.fgMutedColor)
 
             Spacer()
@@ -1027,22 +1029,23 @@ public struct EmbeddedEditorView: View {
                 }
             } label: {
                 Text(model.effectiveLanguage.displayName)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(theme.fgOnBgDimColor)
+                    .font(DotfilesTypography.statusBar.weight(.medium))
+                    .foregroundStyle(theme.fgOnBgColor)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityLabel("Syntax language: \(model.effectiveLanguage.displayName)")
 
             Text(statusLabel)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(DotfilesTypography.statusBar.weight(.medium))
                 .foregroundStyle(statusColor)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: DotfilesDesignTokens.paneStatusBarHeight)
-        .background(reduceTransparency ? theme.bgDimColor : theme.bgDimColor.opacity(0.82))
+        .background(theme.bgColor)
         .overlay(alignment: .top) {
-            DotfilesDivider(theme: theme, subtle: true)
+            DotfilesDivider(theme: theme)
+                .allowsHitTesting(false)
         }
     }
 

@@ -87,12 +87,13 @@ public struct NotesCodeBlockView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                .fill(theme.bg1Color)
+                .fill(theme.surfaceRaisedColor)
         )
         .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
     }
 
@@ -180,9 +181,10 @@ public struct NotesCodeBlockView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(theme.bg2Color.opacity(0.6))
+        .background(theme.cardTableHeaderBgColor)
         .overlay(alignment: .bottom) {
             DotfilesDivider(theme: theme, subtle: true)
+                .allowsHitTesting(false)
         }
     }
 

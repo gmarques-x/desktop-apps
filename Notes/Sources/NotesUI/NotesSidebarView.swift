@@ -62,6 +62,15 @@ public struct NotesSidebarView: View {
             }
             .frame(height: NotesChromeMetrics.headerHeight)
 
+            DotfilesSidebarBrandHeader(
+                title: "Notes",
+                systemImage: "note.text",
+                theme: theme
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, 2)
+            .padding(.bottom, 8)
+
             if let errorMessage = store.sidebarLoadError {
                 Spacer()
                 VStack(spacing: 8) {
@@ -100,13 +109,11 @@ public struct NotesSidebarView: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if !store.pinnedEntries.isEmpty {
                             HStack(spacing: 4) {
-                                Text("Pinned")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(theme.fgMutedColor)
+                                DotfilesSectionHeader("Pinned", style: .sidebar, theme: theme)
                                 Spacer()
                             }
                             .padding(.horizontal, 8)
-                            .padding(.top, 10)
+                            .padding(.top, 8)
                             .padding(.bottom, 3)
 
                             ForEach(store.pinnedEntries) { pinned in
@@ -120,9 +127,7 @@ public struct NotesSidebarView: View {
                         }
 
                         HStack(spacing: 4) {
-                            Text("Books")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(theme.fgMutedColor)
+                            DotfilesSectionHeader("Books", style: .sidebar, theme: theme)
                             Spacer()
                             DotfilesIconButton(
                                 systemName: "arrow.down.right.and.arrow.up.left",
@@ -149,7 +154,7 @@ public struct NotesSidebarView: View {
                         }
                         .padding(.leading, 8)
                         .padding(.trailing, 2)
-                        .padding(.top, store.pinnedEntries.isEmpty ? 10 : 14)
+                        .padding(.top, store.pinnedEntries.isEmpty ? 6 : 14)
                         .padding(.bottom, 3)
 
                         ForEach(store.books) { book in
@@ -166,9 +171,9 @@ public struct NotesSidebarView: View {
                 }
             }
 
-            // Bottom New Page footer (matching design.html .foot)
+            // Bottom New Page footer
             VStack(spacing: 0) {
-                DotfilesDivider(theme: theme, subtle: false)
+                DotfilesDivider(theme: theme, subtle: true)
 
                 Button {
                     store.createPageInActiveContext()
@@ -179,7 +184,7 @@ public struct NotesSidebarView: View {
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(theme.fgMutedColor)
                         Text("New page")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(DotfilesTypography.sidebarItem)
                             .foregroundStyle(theme.fgOnBgDimColor)
                             .lineLimit(1)
                         Spacer(minLength: 4)
@@ -303,7 +308,7 @@ private struct PinnedPageRow: View {
                         .foregroundStyle(theme.accentForegroundColor)
                         .frame(width: 15)
                     Text(NotesQuickSearchSupport.displayTitle(item.title))
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -543,7 +548,7 @@ private struct ChapterSectionRow: View {
                             .padding(.vertical, 1.5)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(theme.bg1Color.opacity(0.85))
+                                    .fill(theme.fgColor.opacity(theme.isDark ? 0.07 : 0.06))
                             )
                             .help("\(stats.completed) of \(stats.total) tasks completed in \(chapter.name)")
                         }
@@ -672,11 +677,11 @@ private struct PageLeafRow: View {
                     .foregroundStyle(
                         item.isStandaloneDiagram
                             ? theme.statusForegroundColor(for: .aqua)
-                            : (isSelected ? theme.accentForegroundColor : theme.fgMutedColor)
+                            : (isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor)
                     )
                     .frame(width: 14)
                 Text(NotesQuickSearchSupport.displayTitle(item.title))
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                     .lineLimit(1)
                     .truncationMode(.tail)

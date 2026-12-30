@@ -421,14 +421,14 @@ public struct ShortcutRecorderView: View {
                 )
             } else {
                 Text(placeholder)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(surfaceHover.isHovered ? theme.fgOnBg1Color : theme.fgMutedColor)
+                    .font(DotfilesTypography.control)
+                    .foregroundStyle(surfaceHover.isHovered ? theme.fgOnSurfaceRaisedColor : theme.fgMutedColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .frame(minWidth: 100, minHeight: 26)
                     .background(
                         RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                            .fill(surfaceHover.isHovered ? theme.bg2Color : theme.bg1Color)
+                            .fill(surfaceHover.isHovered ? theme.bg2Color : theme.bgColor)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
@@ -494,23 +494,24 @@ private struct KeycapBadgeView: View {
         Text(label)
             .font(
                 isHyperBadge
-                    ? .system(size: 9.5, weight: .bold, design: .rounded)
-                    : .system(size: 11.5, weight: .semibold, design: .rounded)
+                    ? .system(size: 9.5, weight: .semibold, design: .monospaced)
+                    : DotfilesTypography.mono
             )
-            .foregroundStyle(isHyperBadge ? theme.accentForegroundColor : theme.fgOnBg1Color)
-            .padding(.horizontal, isHyperBadge ? 6 : 5)
+            .foregroundStyle(isHyperBadge ? theme.accentForegroundColor : theme.fgMutedColor)
+            .padding(.horizontal, isHyperBadge ? 6 : 5.5)
             .frame(minWidth: 21, minHeight: 21)
             .background(
-                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(isHyperBadge ? theme.accentColor.opacity(0.16) : theme.bg2Color)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.keycapRadius, style: .continuous)
+                    .fill(isHyperBadge ? theme.accentColor.opacity(0.14) : theme.bgColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.keycapRadius, style: .continuous)
                     .strokeBorder(
-                        isHyperBadge ? theme.accentColor.opacity(0.45) : theme.cardBorderColor,
-                        lineWidth: 0.75
+                        isHyperBadge ? theme.accentColor.opacity(0.36) : theme.cardBorderColor,
+                        lineWidth: 1
                     )
             )
+            .shadow(color: theme.strongBorderColor.opacity(0.6), radius: 0, x: 0, y: 1)
     }
 }
 

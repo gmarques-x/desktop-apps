@@ -62,13 +62,13 @@ public struct FilesRootView: View {
                 VStack {
                     Spacer()
                     Text(toast)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
+                        .font(DotfilesTypography.control)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(Capsule().fill(theme.bg1Color))
-                        .overlay(Capsule().strokeBorder(theme.accentColor.opacity(0.55), lineWidth: 1))
-                        .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.35, lightOpacity: 0.16), radius: 10, y: 4)
+                        .background(Capsule().fill(theme.surfaceRaisedColor))
+                        .overlay(Capsule().strokeBorder(theme.strongBorderColor, lineWidth: 1))
+                        .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.32, lightOpacity: 0.14), radius: 10, y: 4)
                         .padding(.bottom, 34)
                 }
                 .allowsHitTesting(false)
@@ -292,7 +292,7 @@ public struct FilesRootView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(DotfilesTypography.pageTitle)
                 .foregroundStyle(theme.fgOnBgColor)
 
             AutoFocusSheetTextField(
@@ -341,7 +341,7 @@ public struct FilesRootView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             Text("Mount Network Share")
-                .font(.system(size: 14, weight: .semibold))
+                .font(DotfilesTypography.pageTitle)
                 .foregroundStyle(theme.fgOnBgColor)
 
             VStack(alignment: .leading, spacing: 4) {

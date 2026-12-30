@@ -431,7 +431,8 @@ public struct NotesTopBarView: View {
             .allowsHitTesting(false)
         } else {
             Text("Notes")
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(DotfilesTypography.windowTitle)
+                .tracking(-0.15)
                 .foregroundStyle(theme.fgMutedColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 4)
@@ -534,19 +535,11 @@ public struct NotesTopBarView: View {
                     store.dismissConflictKeepMine()
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: state.systemImage)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.statusForegroundColor(for: .orange))
-                    Text(state.label)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.statusForegroundColor(for: .orange))
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(
-                    Capsule()
-                        .fill(theme.semanticColor(for: .orange).opacity(0.14))
+                DotfilesStatusPill(
+                    state.label,
+                    semantic: .orange,
+                    systemImage: state.systemImage,
+                    theme: theme
                 )
             }
             .menuStyle(.borderlessButton)
@@ -556,14 +549,19 @@ public struct NotesTopBarView: View {
             .accessibilityLabel(state.label)
 
         case .saving:
-            HStack(spacing: 5) {
-                Image(systemName: state.systemImage)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.statusForegroundColor(for: .orange))
+            Group {
                 if !isCompact {
-                    Text(state.label)
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(theme.fgMutedColor)
+                    DotfilesStatusIndicator(
+                        state.label,
+                        semantic: .orange,
+                        textColor: theme.fgMutedColor,
+                        theme: theme
+                    )
+                } else {
+                    Circle()
+                        .fill(theme.statusForegroundColor(for: .orange))
+                        .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
+                        .accessibilityHidden(true)
                 }
             }
             .fixedSize()
@@ -572,14 +570,19 @@ public struct NotesTopBarView: View {
             .accessibilityLabel(state.label)
 
         case .saved:
-            HStack(spacing: 5) {
-                Image(systemName: state.systemImage)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.statusForegroundColor(for: .green))
+            Group {
                 if !isCompact {
-                    Text(state.label)
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(theme.fgMutedColor)
+                    DotfilesStatusIndicator(
+                        state.label,
+                        semantic: .green,
+                        textColor: theme.fgMutedColor,
+                        theme: theme
+                    )
+                } else {
+                    Circle()
+                        .fill(theme.statusForegroundColor(for: .green))
+                        .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
+                        .accessibilityHidden(true)
                 }
             }
             .fixedSize()

@@ -105,9 +105,9 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
             keyEquivalent: ""
         )
         redBull.state = redBullEnabled ? .on : .off
-        redBull.image = NSImage(
-            systemSymbolName: redBullEnabled ? "bolt.fill" : "bolt",
-            accessibilityDescription: "Red Bull Mode"
+        redBull.image = Self.symbolImage(
+            redBullEnabled ? "cup.and.saucer.fill" : "cup.and.saucer",
+            description: "Red Bull Mode"
         )
         self.redBullMenuItem = redBull
 
@@ -172,6 +172,12 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
         return enabled ? "Red Bull: On" : "Red Bull: Off"
     }
 
+    private static func symbolImage(_ name: String, description: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+        image?.isTemplate = true
+        return image
+    }
+
     public func update(
         status: CoreEngineStatus,
         themeName: String,
@@ -179,15 +185,15 @@ public final class CoreStatusMenuController: NSObject, NSMenuDelegate {
         redBullTransitioning: Bool = false
     ) {
         statusMenuItem.title = "Status: \(status.shortLabel)"
-        statusMenuItem.image = NSImage(systemSymbolName: status.systemImage, accessibilityDescription: status.shortLabel)
+        statusMenuItem.image = Self.symbolImage(status.systemImage, description: status.shortLabel)
         themeMenuItem.title = "Theme: \(themeName)"
         if let redBullEnabled {
             redBullMenuItem.title = Self.redBullTitle(enabled: redBullEnabled, transitioning: redBullTransitioning)
             redBullMenuItem.state = redBullEnabled ? .on : .off
             redBullMenuItem.isEnabled = !redBullTransitioning
-            redBullMenuItem.image = NSImage(
-                systemSymbolName: redBullEnabled ? "bolt.fill" : "bolt",
-                accessibilityDescription: "Red Bull Mode"
+            redBullMenuItem.image = Self.symbolImage(
+                redBullEnabled ? "cup.and.saucer.fill" : "cup.and.saucer",
+                description: "Red Bull Mode"
             )
         }
     }

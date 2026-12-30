@@ -73,7 +73,7 @@ public final class VPNManagerNavigationState {
     }
 }
 
-/// Native macOS Manager & Settings window using the unified 40pt full-bleed suite shell.
+/// Native macOS Manager & Settings window built on the unified 40pt toolbar + compact sidebar shell.
 public struct VPNManagerWindowView: View {
     public var manager: VPNConnectionManager
     public var navigation: VPNManagerNavigationState
@@ -98,34 +98,47 @@ public struct VPNManagerWindowView: View {
         navigation.theme
     }
 
+    private var isErrorState: Bool {
+        if case .error = manager.state { return true }
+        return false
+    }
+
     public var body: some View {
-        VStack(spacing: 0) {
-            DotfilesTopBar(theme: theme) {
-                HStack(spacing: 8) {
-                    Text(navigation.selectedTab.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBgDimColor)
+        HStack(spacing: 0) {
+            sidebar
 
-                    DotfilesStatusPill(
-                        manager.state.statusLabel,
-                        semantic: statusSemantic,
-                        systemImage: statusSystemImage,
-                        theme: theme
-                    )
-                }
-            } trailing: {
-                Button(action: onImportProfile) {
-                    Label("Import Profile…", systemImage: "square.and.arrow.down")
-                }
-                .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
-                .accessibilityLabel("Import Profile")
-                .help("Import WireGuard profile")
-            }
+            DotfilesDivider(theme: theme, axis: .vertical)
 
-            HStack(spacing: 0) {
-                sidebar
+            VStack(spacing: 0) {
+                DotfilesTopBar(theme: theme, leadingTrafficLightInset: 0, surface: .canvas) {
+                    HStack(spacing: 10) {
+                        Text(navigation.selectedTab.title)
+                            .font(DotfilesTypography.pageTitle)
+                            .tracking(-0.2)
+                            .foregroundStyle(theme.fgOnBgColor)
+
+                        if manager.state.isTransitioning || isErrorState {
+                            DotfilesStatusIndicator(
+                                manager.state.statusLabel,
+                                semantic: statusSemantic,
+                                textColor: statusForegroundColor,
+                                theme: theme
+                            )
+                        }
+                    }
+                    .padding(.leading, DotfilesDesignTokens.detailPagePadding)
+                } trailing: {
+                    Button(action: onImportProfile) {
+                        Label("Import Profile…", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
+                    .accessibilityLabel("Import Profile")
+                    .help("Import WireGuard profile")
+                }
+
                 detailArea
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.bgDimColor)
         .ignoresSafeArea(.container, edges: .top)
@@ -209,10 +222,22 @@ public struct VPNManagerWindowView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                DotfilesSectionHeader("VPN", theme: theme)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
+            DotfilesWindowDragArea()
+                .frame(height: DotfilesDesignTokens.toolbarHeight)
+
+            DotfilesSidebarBrandHeader(
+                title: "VPN Settings",
+                systemImage: "shield",
+                theme: theme
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+
+            VStack(alignment: .leading, spacing: 2) {
+                DotfilesSectionHeader("Settings", style: .sidebar, theme: theme)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 3)
 
                 ForEach(VPNSettingsTab.allCases) { tab in
                     DotfilesSidebarRow(
@@ -226,57 +251,68 @@ public struct VPNManagerWindowView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.top, 12)
 
             Spacer(minLength: 12)
 
             sidebarFooter
         }
-        .frame(width: 192)
+        .frame(width: DotfilesDesignTokens.sidebarCompactWidth)
         .background(theme.bgDimColor)
-        .overlay(alignment: .trailing) {
-            DotfilesDivider(theme: theme, axis: .vertical)
-        }
     }
 
     private var sidebarFooter: some View {
-        VStack(spacing: 0) {
-            DotfilesDivider(theme: theme)
+        let countLabel = "\(manager.profiles.count) local \(manager.profiles.count == 1 ? "profile" : "profiles")"
 
-            HStack(spacing: 8) {
-                if manager.state.isTransitioning {
+        return VStack(alignment: .leading, spacing: 3) {
+            if manager.state.isTransitioning {
+                HStack(spacing: 7) {
                     ProgressView()
                         .controlSize(.mini)
-                } else {
-                    Image(systemName: statusSystemImage)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(statusForegroundColor)
-                        .accessibilityHidden(true)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
                     Text(manager.state.statusLabel)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.fgOnBgDimColor)
-                    Text("\(manager.profiles.count) \(manager.profiles.count == 1 ? "profile" : "profiles")")
-                        .font(.caption2)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(statusForegroundColor)
+                        .lineLimit(1)
+                }
+            } else if manager.state.isConnected {
+                DotfilesStatusIndicator(
+                    manager.activeProfile.map { "Connected · \($0.displayName)" } ?? "Connected",
+                    semantic: .green,
+                    theme: theme
+                )
+            } else if isErrorState {
+                DotfilesStatusIndicator(
+                    "Connection error",
+                    semantic: .red,
+                    textColor: statusForegroundColor,
+                    theme: theme
+                )
+            } else {
+                HStack(spacing: 7) {
+                    Image(systemName: "shield")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.fgMutedColor)
+                        .accessibilityHidden(true)
+                    Text(countLabel)
+                        .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(theme.fgMutedColor)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(theme.bgDimColor)
-            .accessibilityElement(children: .combine)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("VPN, \(manager.state.statusLabel), \(countLabel)")
     }
 
     // MARK: - Detail Canvas
 
     private var detailArea: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: DotfilesDesignTokens.sectionSpacing) {
+            VStack(alignment: .leading, spacing: DotfilesDesignTokens.detailSectionSpacing) {
                 statusBannerSection
 
                 switch navigation.selectedTab {
@@ -288,7 +324,7 @@ public struct VPNManagerWindowView: View {
                     generalPane
                 }
             }
-            .padding(DotfilesDesignTokens.pagePadding)
+            .padding(DotfilesDesignTokens.detailPagePadding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(theme.bgColor)
@@ -317,7 +353,7 @@ public struct VPNManagerWindowView: View {
         case .connected: return "checkmark.shield.fill"
         case .connecting, .disconnecting: return "arrow.triangle.2.circlepath"
         case .error: return "exclamationmark.shield.fill"
-        case .disconnected: return "shield.slash"
+        case .disconnected: return "shield"
         }
     }
 
@@ -372,166 +408,192 @@ public struct VPNManagerWindowView: View {
     }
 
     private var connectionStatusSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DotfilesSectionHeader("Status", theme: theme)
+        DotfilesGroupedSection(
+            "Connection",
+            theme: theme,
+            contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+            contentVerticalPadding: 4
+        ) {
+            HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: statusSystemImage)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(statusForegroundColor)
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
 
-            DotfilesCardSurface(theme: theme, padding: 14) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        HStack(spacing: 12) {
-                            Image(systemName: statusSystemImage)
-                                .font(.title2)
-                                .foregroundStyle(statusForegroundColor)
-                                .frame(width: 22, height: 22)
-                                .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                if case .connected(let info) = manager.state, let active = manager.activeProfile {
-                                    Text("Connected to \(active.displayName)")
-                                        .font(.headline)
-                                        .foregroundStyle(theme.fgOnBg1Color)
-                                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                                        let duration = VPNFormatters.formatDuration(since: info.connectedAt, now: context.date)
-                                        let parts = [
-                                            active.summary.primaryAddress,
-                                            info.utunInterface,
-                                            duration
-                                        ].compactMap { $0 }
-                                        Text(parts.joined(separator: " · "))
-                                            .font(.caption)
-                                            .monospacedDigit()
-                                            .foregroundStyle(theme.fgMutedColor)
-                                    }
-                                } else if case .connecting(let id) = manager.state {
-                                    let targetName = manager.profiles.first(where: { $0.id == id })?.displayName
-                                    Text(targetName.map { "Connecting to \($0)…" } ?? "Connecting…")
-                                        .font(.headline)
-                                        .foregroundStyle(theme.fgOnBg1Color)
-                                    Text("Establishing WireGuard tunnel…")
-                                        .font(.caption)
-                                        .foregroundStyle(theme.fgMutedColor)
-                                } else if case .disconnecting(let id) = manager.state {
-                                    let targetName = (manager.profiles.first(where: { $0.id == id }) ?? manager.activeProfile)?.displayName
-                                    Text(targetName.map { "Disconnecting \($0)…" } ?? "Disconnecting…")
-                                        .font(.headline)
-                                        .foregroundStyle(theme.fgOnBg1Color)
-                                    Text("Tearing down WireGuard tunnel…")
-                                        .font(.caption)
-                                        .foregroundStyle(theme.fgMutedColor)
-                                } else {
-                                    Text(manager.state.statusLabel)
-                                        .font(.headline)
-                                        .foregroundStyle(theme.fgOnBg1Color)
-                                    if let selected = manager.selectedProfile {
-                                        Text("Ready: \(selected.displayName)")
-                                            .font(.caption)
-                                            .foregroundStyle(theme.fgMutedColor)
-                                    } else {
-                                        Text("Import a WireGuard profile to connect.")
-                                            .font(.caption)
-                                            .foregroundStyle(theme.fgMutedColor)
-                                    }
-                                }
+                    VStack(alignment: .leading, spacing: 2) {
+                        if case .connected(let info) = manager.state, let active = manager.activeProfile {
+                            Text("Connected to \(active.displayName)")
+                                .font(DotfilesTypography.bodyMedium)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                let duration = VPNFormatters.formatDuration(since: info.connectedAt, now: context.date)
+                                let parts = [
+                                    active.protocolKind.shortBadge,
+                                    info.utunInterface,
+                                    active.summary.primaryAddress,
+                                    duration
+                                ].compactMap { $0 }
+                                Text(parts.joined(separator: "  ·  "))
+                                    .font(DotfilesTypography.secondary)
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.fgMutedColor)
                             }
+                        } else if case .connecting(let id) = manager.state {
+                            let targetName = manager.profiles.first(where: { $0.id == id })?.displayName
+                            Text(targetName.map { "Connecting to \($0)…" } ?? "Connecting…")
+                                .font(DotfilesTypography.bodyMedium)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                            Text("Establishing WireGuard tunnel…")
+                                .font(DotfilesTypography.secondary)
+                                .foregroundStyle(theme.fgMutedColor)
+                        } else if case .disconnecting(let id) = manager.state {
+                            let targetName = (manager.profiles.first(where: { $0.id == id }) ?? manager.activeProfile)?.displayName
+                            Text(targetName.map { "Disconnecting \($0)…" } ?? "Disconnecting…")
+                                .font(DotfilesTypography.bodyMedium)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                            Text("Tearing down WireGuard tunnel…")
+                                .font(DotfilesTypography.secondary)
+                                .foregroundStyle(theme.fgMutedColor)
+                        } else if let selected = manager.selectedProfile {
+                            Text("Ready to connect to \(selected.displayName)")
+                                .font(DotfilesTypography.bodyMedium)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                            Text("\(selected.protocolKind.shortBadge)  ·  \(selected.summary.routingMode.label)  ·  \(selected.interfaceName).conf")
+                                .font(DotfilesTypography.secondary)
+                                .foregroundStyle(theme.fgMutedColor)
+                        } else {
+                            Text(manager.state.statusLabel)
+                                .font(DotfilesTypography.bodyMedium)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                            Text("Import a WireGuard profile to connect.")
+                                .font(DotfilesTypography.secondary)
+                                .foregroundStyle(theme.fgMutedColor)
                         }
-                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+
+                Spacer(minLength: 10)
+
+                if manager.state.isConnected {
+                    Button {
+                        Task { await manager.disconnect() }
+                    } label: {
+                        Label("Disconnect", systemImage: "power")
+                    }
+                    .buttonStyle(SuiteButtonStyle(.dangerSubtle, theme: theme))
+                    .disabled(manager.state.isTransitioning)
+                } else if case .connecting = manager.state {
+                    Button {
+                    } label: {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Connecting…")
+                        }
+                    }
+                    .buttonStyle(SuiteButtonStyle(.secondary, theme: theme))
+                    .disabled(true)
+                } else if case .disconnecting = manager.state {
+                    Button {
+                    } label: {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Disconnecting…")
+                        }
+                    }
+                    .buttonStyle(SuiteButtonStyle(.secondary, theme: theme))
+                    .disabled(true)
+                } else if let target = manager.selectedProfile {
+                    Button {
+                        Task { await manager.connect(profileID: target.id) }
+                    } label: {
+                        Label("Connect", systemImage: "power")
+                    }
+                    .buttonStyle(SuiteButtonStyle(.primary, theme: theme))
+                    .disabled(manager.state.isTransitioning || !manager.toolchain.isReady)
+                }
+            }
+            .padding(.vertical, 10)
+
+            if !manager.toolchain.isReady {
+                cardDivider
+                HStack(spacing: 8) {
+                    Label(
+                        "Missing WireGuard tools: \(manager.toolchain.missingTools.joined(separator: ", "))",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(DotfilesTypography.secondary)
+                    .foregroundStyle(theme.statusForegroundColor(for: .orange))
+
+                    Spacer(minLength: 8)
+
+                    Button("Inspect Toolchain") {
+                        navigation.selectedTab = .backend
+                    }
+                    .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                }
+                .padding(.vertical, 8)
+            }
+
+            if case .connected(let info) = manager.state {
+                cardDivider
+                if let telemetry = info.telemetry, telemetry.hasDetailedStats {
+                    HStack(alignment: .top, spacing: 14) {
+                        DotfilesMetricColumn(
+                            label: "Received",
+                            value: VPNFormatters.formatBytes(telemetry.rxBytes),
+                            subtitle: VPNFormatters.formatRate(telemetry.rxBytesPerSecond),
+                            theme: theme
+                        )
+
+                        DotfilesDivider(theme: theme, axis: .vertical, subtle: true)
+                            .frame(height: 44)
+
+                        DotfilesMetricColumn(
+                            label: "Sent",
+                            value: VPNFormatters.formatBytes(telemetry.txBytes),
+                            subtitle: VPNFormatters.formatRate(telemetry.txBytesPerSecond),
+                            theme: theme
+                        )
+
+                        DotfilesDivider(theme: theme, axis: .vertical, subtle: true)
+                            .frame(height: 44)
+
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            DotfilesMetricColumn(
+                                label: "Handshake",
+                                value: VPNFormatters.formatHandshakeAge(telemetry.latestHandshake, now: context.date),
+                                subtitle: telemetry.utunInterface,
+                                theme: theme
+                            )
+                        }
+                    }
+                    .padding(.vertical, 12)
+
+                    if let endpoint = telemetry.endpoint {
+                        cardDivider
+                        keyValueRow("Endpoint", value: endpoint, monospaced: true, selectable: true)
+                            .padding(.vertical, 8)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        Text("Enable Seamless Mode in WireGuard for live RX/TX transfer statistics and handshake info.")
+                            .font(DotfilesTypography.secondary)
+                            .foregroundStyle(theme.fgMutedColor)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Spacer(minLength: 8)
 
-                        if manager.state.isConnected {
-                            Button("Disconnect") {
-                                Task { await manager.disconnect() }
-                            }
-                            .buttonStyle(SuiteButtonStyle(.dangerSubtle, theme: theme))
-                            .disabled(manager.state.isTransitioning)
-                        } else if case .connecting = manager.state {
-                            Button {
-                            } label: {
-                                HStack(spacing: 6) {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                    Text("Connecting…")
-                                }
-                            }
-                            .buttonStyle(SuiteButtonStyle(.secondary, theme: theme))
-                            .disabled(true)
-                        } else if case .disconnecting = manager.state {
-                            Button {
-                            } label: {
-                                HStack(spacing: 6) {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                    Text("Disconnecting…")
-                                }
-                            }
-                            .buttonStyle(SuiteButtonStyle(.secondary, theme: theme))
-                            .disabled(true)
-                        } else if let target = manager.selectedProfile {
-                            Button("Connect") {
-                                Task { await manager.connect(profileID: target.id) }
-                            }
-                            .buttonStyle(SuiteButtonStyle(.primary, theme: theme))
-                            .disabled(manager.state.isTransitioning || !manager.toolchain.isReady)
+                        Button("WireGuard") {
+                            navigation.selectedTab = .backend
                         }
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                     }
-
-                    if !manager.toolchain.isReady {
-                        cardDivider
-                        HStack(spacing: 8) {
-                            Label(
-                                "Missing WireGuard tools: \(manager.toolchain.missingTools.joined(separator: ", "))",
-                                systemImage: "exclamationmark.triangle.fill"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(theme.statusForegroundColor(for: .orange))
-
-                            Spacer(minLength: 8)
-
-                            Button("Inspect Toolchain") {
-                                navigation.selectedTab = .backend
-                            }
-                            .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
-                        }
-                    }
-
-                    if case .connected(let info) = manager.state {
-                        cardDivider
-                        if let telemetry = info.telemetry, telemetry.hasDetailedStats {
-                            VStack(alignment: .leading, spacing: 8) {
-                                keyValueRow(
-                                    "Download",
-                                    value: "\(VPNFormatters.formatBytes(telemetry.rxBytes)) · \(VPNFormatters.formatRate(telemetry.rxBytesPerSecond))",
-                                    monospaced: true
-                                )
-                                keyValueRow(
-                                    "Upload",
-                                    value: "\(VPNFormatters.formatBytes(telemetry.txBytes)) · \(VPNFormatters.formatRate(telemetry.txBytesPerSecond))",
-                                    monospaced: true
-                                )
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text("Latest Handshake")
-                                        .font(.caption)
-                                        .foregroundStyle(theme.fgMutedColor)
-                                        .frame(width: 120, alignment: .leading)
-                                    Spacer(minLength: 8)
-                                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                                        Text(VPNFormatters.formatHandshakeAge(telemetry.latestHandshake, now: context.date))
-                                            .font(.system(.caption, design: .monospaced))
-                                            .monospacedDigit()
-                                            .foregroundStyle(theme.fgOnBg1Color)
-                                    }
-                                }
-                                if let endpoint = telemetry.endpoint {
-                                    keyValueRow("Endpoint", value: endpoint, monospaced: true, selectable: true)
-                                }
-                            }
-                        } else {
-                            Text("Enable Seamless Mode in the WireGuard tab for live RX/TX telemetry and handshake stats.")
-                                .font(.caption)
-                                .foregroundStyle(theme.fgMutedColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    .padding(.vertical, 8)
                 }
             }
         }
@@ -539,10 +601,11 @@ public struct VPNManagerWindowView: View {
 
     @ViewBuilder
     private var profilesListSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DotfilesSectionHeader("Profiles", theme: theme)
+        if manager.profiles.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                DotfilesSectionHeader("Profiles", style: .group, theme: theme)
+                    .padding(.horizontal, 1)
 
-            if manager.profiles.isEmpty {
                 DotfilesCardSurface(theme: theme, padding: 20) {
                     VStack(spacing: 10) {
                         Image(systemName: "shield.slash")
@@ -550,10 +613,10 @@ public struct VPNManagerWindowView: View {
                             .foregroundStyle(theme.fgMutedColor)
                             .accessibilityHidden(true)
                         Text("No VPN Profiles Imported")
-                            .font(.headline)
-                            .foregroundStyle(theme.fgOnBg1Color)
+                            .font(DotfilesTypography.pageTitle)
+                            .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                         Text("Import a standard WireGuard .conf file or an OpenSSL-encrypted .conf.enc profile. Decrypted profiles are stored locally with 0600 permissions.")
-                            .font(.callout)
+                            .font(DotfilesTypography.body)
                             .foregroundStyle(theme.fgMutedColor)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
@@ -566,15 +629,26 @@ public struct VPNManagerWindowView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
-            } else {
-                ForEach(manager.profiles) { profile in
-                    profileSection(profile)
+            }
+        } else {
+            DotfilesGroupedSection(
+                "Profiles",
+                theme: theme,
+                contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+                contentVerticalPadding: 4
+            ) {
+                ForEach(Array(manager.profiles.enumerated()), id: \.element.id) { idx, profile in
+                    if idx > 0 {
+                        cardDivider
+                    }
+                    profileRowContent(profile)
+                        .padding(.vertical, 10)
                 }
             }
         }
     }
 
-    private func profileSection(_ profile: VPNProfile) -> some View {
+    private func profileRowContent(_ profile: VPNProfile) -> some View {
         let isActive = manager.state.isConnected && manager.state.activeProfileID == profile.id
         let isConnectingThis = manager.state == .connecting(profile.id)
         let isDisconnectingThis = manager.state == .disconnecting(profile.id)
@@ -583,203 +657,151 @@ public struct VPNManagerWindowView: View {
         let isRenaming = navigation.renamingProfileID == profile.id
         let trimmedRename = navigation.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return DotfilesCardSurface(theme: theme, padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                if isRenaming {
-                    // Inline rename gets full card width without the trailing action cluster
-                    HStack(alignment: .top, spacing: 10) {
-                        profileStateIcon(
-                            isActive: isActive,
-                            isTransitioning: isTransitioningThis
-                        )
-                        .padding(.top, 5)
+        return VStack(alignment: .leading, spacing: 10) {
+            if isRenaming {
+                HStack(alignment: .top, spacing: 10) {
+                    profileStateIcon(
+                        isActive: isActive,
+                        isTransitioning: isTransitioningThis
+                    )
+                    .padding(.top, 5)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                VPNFocusableTextField(
-                                    text: Binding(
-                                        get: { navigation.renameDraft },
-                                        set: { navigation.renameDraft = $0 }
-                                    ),
-                                    placeholder: "Profile name",
-                                    theme: theme,
-                                    isSecure: false,
-                                    autoFocus: true,
-                                    selectAllOnFocus: true,
-                                    accessibilityLabel: "Rename \(profile.displayName)",
-                                    onSubmit: {
-                                        guard !trimmedRename.isEmpty else { return }
-                                        manager.renameProfile(id: profile.id, newName: trimmedRename)
-                                        navigation.cancelRename()
-                                    },
-                                    onCancel: {
-                                        navigation.cancelRename()
-                                    }
-                                )
-                                .frame(minWidth: 160, maxWidth: .infinity)
-
-                                Button("Save") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            VPNFocusableTextField(
+                                text: Binding(
+                                    get: { navigation.renameDraft },
+                                    set: { navigation.renameDraft = $0 }
+                                ),
+                                placeholder: "Profile name",
+                                theme: theme,
+                                isSecure: false,
+                                autoFocus: true,
+                                selectAllOnFocus: true,
+                                accessibilityLabel: "Rename \(profile.displayName)",
+                                onSubmit: {
                                     guard !trimmedRename.isEmpty else { return }
                                     manager.renameProfile(id: profile.id, newName: trimmedRename)
                                     navigation.cancelRename()
-                                }
-                                .buttonStyle(SuiteButtonStyle(.primary, size: .compact, theme: theme))
-                                .disabled(trimmedRename.isEmpty)
-
-                                Button("Cancel") {
+                                },
+                                onCancel: {
                                     navigation.cancelRename()
                                 }
-                                .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                            )
+                            .frame(minWidth: 160, maxWidth: .infinity)
+
+                            Button("Save") {
+                                guard !trimmedRename.isEmpty else { return }
+                                manager.renameProfile(id: profile.id, newName: trimmedRename)
+                                navigation.cancelRename()
                             }
+                            .buttonStyle(SuiteButtonStyle(.primary, size: .compact, theme: theme))
+                            .disabled(trimmedRename.isEmpty)
 
-                            Text("Interface: \(profile.interfaceName).conf")
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(theme.fgSubtleColor)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                } else {
-                    // Responsive header: single row when wide enough for full title + actions,
-                    // cleanly stacked into identity row + action row when narrow (e.g. minWidth: 680).
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: 10) {
-                            profileIdentityBlock(
-                                profile,
-                                isActive: isActive,
-                                isTransitioning: isTransitioningThis,
-                                fixedTitleWidth: true
-                            )
-                            Spacer(minLength: 10)
-                            profileActionCluster(
-                                profile,
-                                isActive: isActive,
-                                isConnectingThis: isConnectingThis,
-                                isDisconnectingThis: isDisconnectingThis,
-                                isDefault: isDefault
-                            )
+                            Button("Cancel") {
+                                navigation.cancelRename()
+                            }
+                            .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                         }
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            profileIdentityBlock(
-                                profile,
-                                isActive: isActive,
-                                isTransitioning: isTransitioningThis,
-                                fixedTitleWidth: false
-                            )
-                            profileActionCluster(
-                                profile,
-                                isActive: isActive,
-                                isConnectingThis: isConnectingThis,
-                                isDisconnectingThis: isDisconnectingThis,
-                                isDefault: isDefault
-                            )
-                        }
+                        Text("Interface: \(profile.interfaceName).conf")
+                            .font(DotfilesTypography.mono)
+                            .foregroundStyle(theme.fgSubtleColor)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
-
-                // Row 2: Wrapping metadata & state pills (never crushes at 680pt width)
-                if !isRenaming {
-                    DotfilesFlowLayout(spacing: 6, lineSpacing: 6) {
-                        if isActive {
-                            DotfilesStatusPill(
-                                "Active",
-                                semantic: .green,
-                                systemImage: "checkmark.circle.fill",
-                                theme: theme
-                            )
-                        } else if isConnectingThis {
-                            DotfilesStatusPill(
-                                "Connecting…",
-                                semantic: .orange,
-                                systemImage: "arrow.triangle.2.circlepath",
-                                theme: theme
-                            )
-                        } else if isDisconnectingThis {
-                            DotfilesStatusPill(
-                                "Disconnecting…",
-                                semantic: .orange,
-                                systemImage: "arrow.triangle.2.circlepath",
-                                theme: theme
-                            )
-                        }
-
-                        DotfilesStatusPill(
-                            profile.protocolKind.shortBadge,
-                            semantic: .blue,
-                            theme: theme
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 10) {
+                        profileIdentityBlock(
+                            profile,
+                            isActive: isActive,
+                            isTransitioning: isTransitioningThis,
+                            isDefault: isDefault,
+                            fixedTitleWidth: true
                         )
-
-                        DotfilesStatusPill(
-                            profile.summary.routingMode.label,
-                            semantic: .aqua,
-                            theme: theme
+                        Spacer(minLength: 10)
+                        profileActionCluster(
+                            profile,
+                            isActive: isActive,
+                            isConnectingThis: isConnectingThis,
+                            isDisconnectingThis: isDisconnectingThis,
+                            isDefault: isDefault
                         )
+                    }
 
-                        if isDefault {
-                            DotfilesStatusPill(
-                                "Default",
-                                semantic: .purple,
-                                theme: theme
-                            )
-                        }
-
-                        if profile.importedFromEncrypted {
-                            DotfilesStatusPill(
-                                "Encrypted",
-                                semantic: .yellow,
-                                systemImage: "lock.fill",
-                                theme: theme
-                            )
-                        }
+                    VStack(alignment: .leading, spacing: 8) {
+                        profileIdentityBlock(
+                            profile,
+                            isActive: isActive,
+                            isTransitioning: isTransitioningThis,
+                            isDefault: isDefault,
+                            fixedTitleWidth: false
+                        )
+                        profileActionCluster(
+                            profile,
+                            isActive: isActive,
+                            isConnectingThis: isConnectingThis,
+                            isDisconnectingThis: isDisconnectingThis,
+                            isDefault: isDefault
+                        )
                     }
                 }
+            }
 
-                if hasMetadataRows(profile) {
-                    cardDivider
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        if !profile.summary.addresses.isEmpty {
-                            keyValueRow(
-                                "Address",
-                                value: profile.summary.addresses.joined(separator: ", "),
-                                monospaced: true,
-                                selectable: true
-                            )
-                        }
-                        if let endpoint = profile.summary.primaryEndpoint {
-                            keyValueRow("Endpoint", value: endpoint, monospaced: true, selectable: true)
-                        }
-                        if !profile.summary.dnsServers.isEmpty {
-                            keyValueRow(
-                                "DNS",
-                                value: profile.summary.dnsServers.joined(separator: ", "),
-                                monospaced: true,
-                                selectable: true
-                            )
-                        }
-                        if !profile.summary.allAllowedIPs.isEmpty {
-                            keyValueRow(
-                                "Allowed IPs",
-                                value: profile.summary.allAllowedIPs.joined(separator: ", "),
-                                monospaced: true,
-                                selectable: true
-                            )
-                        }
-                        if let mtu = profile.summary.mtu {
-                            keyValueRow("MTU", value: "\(mtu)", monospaced: true)
-                        }
-                        if let sourcePath = profile.sourcePath {
-                            keyValueRow(
-                                "Source",
-                                value: VPNPaths.prettyPath(sourcePath),
-                                monospaced: true,
-                                mutedValue: true,
-                                selectable: true
-                            )
-                        }
+            if !isRenaming && hasMetadataRows(profile) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !profile.summary.addresses.isEmpty {
+                        keyValueRow(
+                            "Address",
+                            value: profile.summary.addresses.joined(separator: ", "),
+                            monospaced: true,
+                            selectable: true
+                        )
+                    }
+                    if let endpoint = profile.summary.primaryEndpoint {
+                        keyValueRow("Endpoint", value: endpoint, monospaced: true, selectable: true)
+                    }
+                    if !profile.summary.dnsServers.isEmpty {
+                        keyValueRow(
+                            "DNS",
+                            value: profile.summary.dnsServers.joined(separator: ", "),
+                            monospaced: true,
+                            selectable: true
+                        )
+                    }
+                    if !profile.summary.allAllowedIPs.isEmpty {
+                        keyValueRow(
+                            "Allowed IPs",
+                            value: profile.summary.allAllowedIPs.joined(separator: ", "),
+                            monospaced: true,
+                            selectable: true
+                        )
+                    }
+                    if let mtu = profile.summary.mtu {
+                        keyValueRow("MTU", value: "\(mtu)", monospaced: true)
+                    }
+                    if let sourcePath = profile.sourcePath {
+                        keyValueRow(
+                            "Source",
+                            value: VPNPaths.prettyPath(sourcePath),
+                            monospaced: true,
+                            mutedValue: true,
+                            selectable: true
+                        )
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
+                        .fill(theme.bgColor.opacity(theme.isDark ? 0.55 : 0.65))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
+                        .strokeBorder(theme.subtleDividerColor, lineWidth: 1)
+                )
             }
         }
     }
@@ -790,12 +812,12 @@ public struct VPNManagerWindowView: View {
             : (isActive ? "checkmark.shield.fill" : "shield")
         let iconColor = isTransitioning
             ? theme.statusForegroundColor(for: .orange)
-            : (isActive ? theme.statusForegroundColor(for: .green) : theme.accentForegroundColor)
+            : (isActive ? theme.statusForegroundColor(for: .green) : theme.fgMutedColor)
 
         return Image(systemName: symbolName)
-            .font(.title3)
+            .font(.system(size: 15, weight: .medium))
             .foregroundStyle(iconColor)
-            .frame(width: 20, height: 20)
+            .frame(width: 18, height: 18)
             .accessibilityHidden(true)
     }
 
@@ -803,25 +825,49 @@ public struct VPNManagerWindowView: View {
         _ profile: VPNProfile,
         isActive: Bool,
         isTransitioning: Bool,
+        isDefault: Bool,
         fixedTitleWidth: Bool
     ) -> some View {
         HStack(alignment: .center, spacing: 10) {
             profileStateIcon(isActive: isActive, isTransitioning: isTransitioning)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(profile.displayName)
-                    .font(.headline)
-                    .foregroundStyle(theme.fgOnBg1Color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: fixedTitleWidth, vertical: false)
+                HStack(spacing: 6) {
+                    Text(profile.displayName)
+                        .font(DotfilesTypography.bodyMedium)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: fixedTitleWidth, vertical: false)
 
-                Text("Interface: \(profile.interfaceName).conf")
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(theme.fgSubtleColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: fixedTitleWidth, vertical: false)
+                    if isDefault {
+                        Text("· Default")
+                            .font(DotfilesTypography.secondary)
+                            .foregroundStyle(theme.fgMutedColor)
+                            .fixedSize()
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Text("\(profile.summary.routingMode.label)  ·  \(profile.protocolKind.shortBadge)  ·  \(profile.interfaceName).conf")
+                        .font(DotfilesTypography.secondary)
+                        .foregroundStyle(theme.fgMutedColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: fixedTitleWidth, vertical: false)
+
+                    if profile.importedFromEncrypted {
+                        HStack(spacing: 3) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 9))
+                                .accessibilityHidden(true)
+                            Text("Encrypted")
+                                .font(DotfilesTypography.secondary)
+                        }
+                        .foregroundStyle(theme.fgSubtleColor)
+                        .fixedSize()
+                    }
+                }
             }
         }
     }
@@ -834,7 +880,21 @@ public struct VPNManagerWindowView: View {
         isDefault: Bool
     ) -> some View {
         HStack(spacing: 6) {
-            if isConnectingThis {
+            if isActive {
+                DotfilesStatusIndicator(
+                    "Active",
+                    semantic: .green,
+                    textColor: theme.statusForegroundColor(for: .green),
+                    theme: theme
+                )
+                .padding(.trailing, 4)
+
+                Button("Disconnect") {
+                    Task { await manager.disconnect() }
+                }
+                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme))
+                .disabled(manager.state.isTransitioning)
+            } else if isConnectingThis {
                 Button {
                 } label: {
                     HStack(spacing: 5) {
@@ -856,17 +916,17 @@ public struct VPNManagerWindowView: View {
                 }
                 .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                 .disabled(true)
-            } else if isActive {
-                Button("Disconnect") {
-                    Task { await manager.disconnect() }
-                }
-                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme))
-                .disabled(manager.state.isTransitioning)
             } else {
-                Button("Connect") {
+                Button(manager.state.isConnected ? "Switch" : "Connect") {
                     Task { await manager.connect(profileID: profile.id) }
                 }
-                .buttonStyle(SuiteButtonStyle(.primary, size: .compact, theme: theme))
+                .buttonStyle(
+                    SuiteButtonStyle(
+                        manager.state.isConnected ? .secondary : .primary,
+                        size: .compact,
+                        theme: theme
+                    )
+                )
                 .disabled(manager.state.isTransitioning || !manager.toolchain.isReady)
             }
 
@@ -930,118 +990,94 @@ public struct VPNManagerWindowView: View {
 
     @ViewBuilder
     private var backendPane: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DotfilesSectionHeader("Seamless Mode", theme: theme)
-
-            DotfilesCardSurface(theme: theme, padding: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: manager.toolchain.seamlessHelperInstalled ? "checkmark.seal.fill" : "lock.shield")
-                        .font(.title2)
-                        .foregroundStyle(
-                            manager.toolchain.seamlessHelperInstalled
-                                ? theme.statusForegroundColor(for: .green)
-                                : theme.fgMutedColor
-                        )
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(manager.toolchain.seamlessHelperInstalled ? "Seamless Mode Active" : "Standard Admin Prompt Mode")
-                            .font(.headline)
-                            .foregroundStyle(theme.fgOnBg1Color)
-                        Text(
-                            manager.toolchain.seamlessHelperInstalled
-                                ? "Installed at \(SeamlessHelperInstaller.helperPath) with \(SeamlessHelperInstaller.sudoersPath) for zero-prompt toggling and live RX/TX telemetry."
-                                : "Without the helper, macOS prompts for Touch ID or your password on every Connect/Disconnect and live transfer stats are unavailable."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(theme.fgMutedColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if manager.toolchain.seamlessHelperInstalled {
-                        Button {
-                            Task { await manager.uninstallSeamlessHelper() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if manager.isInstallingHelper {
-                                    ProgressView().controlSize(.small)
-                                }
-                                Text(manager.isInstallingHelper ? "Removing…" : "Uninstall Helper")
+        DotfilesGroupedSection(
+            "Seamless mode",
+            theme: theme,
+            contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+            contentVerticalPadding: 4
+        ) {
+            DotfilesSettingRow(
+                manager.toolchain.seamlessHelperInstalled ? "Seamless Mode Active" : "Standard Admin Prompt Mode",
+                subtitle: manager.toolchain.seamlessHelperInstalled
+                    ? "Installed at \(SeamlessHelperInstaller.helperPath) with \(SeamlessHelperInstaller.sudoersPath) for zero-prompt toggling and live RX/TX telemetry."
+                    : "Without the helper, macOS prompts for Touch ID or your password on every Connect/Disconnect and live transfer stats are unavailable.",
+                systemImage: manager.toolchain.seamlessHelperInstalled ? "checkmark.seal.fill" : "lock.shield",
+                theme: theme
+            ) {
+                if manager.toolchain.seamlessHelperInstalled {
+                    Button {
+                        Task { await manager.uninstallSeamlessHelper() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if manager.isInstallingHelper {
+                                ProgressView().controlSize(.small)
                             }
+                            Text(manager.isInstallingHelper ? "Removing…" : "Uninstall Helper")
                         }
-                        .buttonStyle(SuiteButtonStyle(.dangerSubtle, theme: theme))
-                        .disabled(manager.isInstallingHelper)
-                    } else {
-                        Button {
-                            Task { await manager.installSeamlessHelper() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if manager.isInstallingHelper {
-                                    ProgressView().controlSize(.small)
-                                }
-                                Text(manager.isInstallingHelper ? "Installing…" : "Install Helper")
-                            }
-                        }
-                        .buttonStyle(SuiteButtonStyle(.primary, theme: theme))
-                        .disabled(manager.isInstallingHelper || !manager.toolchain.isReady)
                     }
+                    .buttonStyle(SuiteButtonStyle(.dangerSubtle, theme: theme))
+                    .disabled(manager.isInstallingHelper)
+                } else {
+                    Button {
+                        Task { await manager.installSeamlessHelper() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if manager.isInstallingHelper {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(manager.isInstallingHelper ? "Installing…" : "Install Helper")
+                        }
+                    }
+                    .buttonStyle(SuiteButtonStyle(.primary, theme: theme))
+                    .disabled(manager.isInstallingHelper || !manager.toolchain.isReady)
                 }
             }
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-            DotfilesSectionHeader("WireGuard Toolchain", theme: theme)
-
-            DotfilesCardSurface(theme: theme, padding: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    toolRow("wg-quick", path: manager.toolchain.wgQuickPath)
-                    cardDivider
-                    toolRow("wg", path: manager.toolchain.wgPath)
-                    cardDivider
-                    toolRow("wireguard-go", path: manager.toolchain.wireguardGoPath)
-                    cardDivider
-                    toolRow("Homebrew bash", path: manager.toolchain.bashPath)
-                    cardDivider
-                    toolRow("OpenSSL", path: manager.toolchain.opensslPath)
-                    cardDivider
-
-                    HStack {
-                        Spacer()
-                        Button {
-                            manager.refreshToolchain()
-                        } label: {
-                            Label("Re-check Toolchain", systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
-                    }
-                }
+        DotfilesGroupedSection(
+            "WireGuard toolchain",
+            theme: theme,
+            contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+            contentVerticalPadding: 4
+        ) {
+            Button {
+                manager.refreshToolchain()
+            } label: {
+                Label("Re-check", systemImage: "arrow.clockwise")
             }
+            .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+            .accessibilityLabel("Re-check Toolchain")
+        } content: {
+            toolRow("wg-quick", path: manager.toolchain.wgQuickPath, showsTopDivider: false)
+            toolRow("wg", path: manager.toolchain.wgPath, showsTopDivider: true)
+            toolRow("wireguard-go", path: manager.toolchain.wireguardGoPath, showsTopDivider: true)
+            toolRow("Homebrew bash", path: manager.toolchain.bashPath, showsTopDivider: true)
+            toolRow("OpenSSL", path: manager.toolchain.opensslPath, showsTopDivider: true)
         }
     }
 
-    private func toolRow(_ name: String, path: String?) -> some View {
-        HStack(spacing: 10) {
-            Text(name)
-                .font(.body)
-                .foregroundStyle(theme.fgOnBg1Color)
+    private func toolRow(_ name: String, path: String?, showsTopDivider: Bool) -> some View {
+        DotfilesSettingRow(
+            name,
+            showsTopDivider: showsTopDivider,
+            theme: theme
+        ) {
+            HStack(spacing: 8) {
+                Text(path ?? "Not found")
+                    .font(DotfilesTypography.mono)
+                    .foregroundStyle(path != nil ? theme.fgMutedColor : theme.statusForegroundColor(for: .orange))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
 
-            Spacer(minLength: 8)
-
-            Text(path ?? "Not found")
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(path != nil ? theme.fgMutedColor : theme.statusForegroundColor(for: .orange))
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            Image(systemName: path != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(
-                    path != nil
-                        ? theme.statusForegroundColor(for: .green)
-                        : theme.statusForegroundColor(for: .orange)
-                )
-                .accessibilityLabel(path != nil ? "Installed" : "Missing")
+                Image(systemName: path != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(
+                        path != nil
+                            ? theme.statusForegroundColor(for: .green)
+                            : theme.statusForegroundColor(for: .orange)
+                    )
+                    .accessibilityLabel(path != nil ? "Installed" : "Missing")
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -1050,68 +1086,73 @@ public struct VPNManagerWindowView: View {
 
     @ViewBuilder
     private var generalPane: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DotfilesSectionHeader("Startup & Behavior", theme: theme)
+        let defaultName = manager.profiles.first(where: { $0.id == manager.config.defaultProfileID })?.displayName
 
-            DotfilesCardSurface(theme: theme, padding: 14) {
-                VStack(alignment: .leading, spacing: 11) {
-                    toggleRow(
-                        "Launch at Login",
-                        isOn: Binding(
-                            get: { manager.config.launchAtLogin },
-                            set: { onToggleLaunchAtLogin($0) }
-                        )
-                    )
-                    cardDivider
-                    toggleRow(
-                        "Auto-connect default profile on launch",
-                        isOn: Binding(
-                            get: { manager.config.autoConnectOnLaunch },
-                            set: { manager.updateSettings(autoConnectOnLaunch: $0) }
-                        )
-                    )
-                    cardDivider
-                    toggleRow(
-                        "Disconnect active tunnel on quit",
-                        isOn: Binding(
-                            get: { manager.config.disconnectOnQuit },
-                            set: { manager.updateSettings(disconnectOnQuit: $0) }
-                        )
-                    )
-                }
-            }
+        DotfilesGroupedSection(
+            "Startup & behavior",
+            theme: theme,
+            contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+            contentVerticalPadding: 4
+        ) {
+            toggleRow(
+                "Launch at Login",
+                systemImage: "power",
+                isOn: Binding(
+                    get: { manager.config.launchAtLogin },
+                    set: { onToggleLaunchAtLogin($0) }
+                )
+            )
+            toggleRow(
+                "Auto-connect default profile on launch",
+                subtitle: defaultName.map { "Default profile · \($0)" },
+                systemImage: "shield",
+                showsTopDivider: true,
+                isOn: Binding(
+                    get: { manager.config.autoConnectOnLaunch },
+                    set: { manager.updateSettings(autoConnectOnLaunch: $0) }
+                )
+            )
+            toggleRow(
+                "Disconnect active tunnel on quit",
+                systemImage: "rectangle.portrait.and.arrow.right",
+                showsTopDivider: true,
+                isOn: Binding(
+                    get: { manager.config.disconnectOnQuit },
+                    set: { manager.updateSettings(disconnectOnQuit: $0) }
+                )
+            )
         }
 
-        VStack(alignment: .leading, spacing: 8) {
-            DotfilesSectionHeader("Configuration", theme: theme)
+        DotfilesGroupedSection(
+            "Configuration",
+            theme: theme,
+            contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+            contentVerticalPadding: 4
+        ) {
+            DotfilesSettingRow(
+                "Config File",
+                systemImage: "doc.badge.gearshape",
+                theme: theme
+            ) {
+                Text(VPNPaths.prettyPath(manager.store.configFileURL))
+                    .font(DotfilesTypography.mono)
+                    .foregroundStyle(theme.fgMutedColor)
+                    .textSelection(.enabled)
+                    .multilineTextAlignment(.trailing)
+            }
 
-            DotfilesCardSurface(theme: theme, padding: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    keyValueRow(
-                        "Config File",
-                        value: VPNPaths.prettyPath(manager.store.configFileURL),
-                        monospaced: true,
-                        mutedValue: true,
-                        selectable: true
-                    )
-                    cardDivider
-                    keyValueRow(
-                        "Profiles Folder",
-                        value: VPNPaths.prettyPath(manager.store.profilesDirectory),
-                        monospaced: true,
-                        mutedValue: true,
-                        selectable: true
-                    )
-                    cardDivider
-                    HStack {
-                        Spacer()
-                        Button("Open Profiles Folder") {
-                            try? manager.store.ensureDirectoriesExist()
-                            NSWorkspace.shared.open(manager.store.profilesDirectory)
-                        }
-                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
-                    }
+            DotfilesSettingRow(
+                "Profiles Folder",
+                subtitle: VPNPaths.prettyPath(manager.store.profilesDirectory),
+                systemImage: "folder",
+                showsTopDivider: true,
+                theme: theme
+            ) {
+                Button("Open Profiles Folder") {
+                    try? manager.store.ensureDirectoriesExist()
+                    NSWorkspace.shared.open(manager.store.profilesDirectory)
                 }
+                .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
             }
         }
     }
@@ -1122,12 +1163,20 @@ public struct VPNManagerWindowView: View {
         DotfilesDivider(theme: theme, subtle: true)
     }
 
-    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack {
-            Text(title)
-                .font(.body)
-                .foregroundStyle(theme.fgOnBg1Color)
-            Spacer(minLength: 12)
+    private func toggleRow(
+        _ title: String,
+        subtitle: String? = nil,
+        systemImage: String? = nil,
+        showsTopDivider: Bool = false,
+        isOn: Binding<Bool>
+    ) -> some View {
+        DotfilesSettingRow(
+            title,
+            subtitle: subtitle,
+            systemImage: systemImage,
+            showsTopDivider: showsTopDivider,
+            theme: theme
+        ) {
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -1144,9 +1193,9 @@ public struct VPNManagerWindowView: View {
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
-                .font(.caption)
+                .font(DotfilesTypography.secondary)
                 .foregroundStyle(theme.fgMutedColor)
-                .frame(width: 120, alignment: .leading)
+                .frame(width: 96, alignment: .leading)
 
             Spacer(minLength: 8)
 
@@ -1158,9 +1207,9 @@ public struct VPNManagerWindowView: View {
                     Text(value)
                 }
             }
-            .font(monospaced ? .system(.caption, design: .monospaced) : .caption)
+            .font(monospaced ? DotfilesTypography.mono : DotfilesTypography.secondary)
             .monospacedDigit()
-            .foregroundStyle(mutedValue ? theme.fgMutedColor : theme.fgOnBg1Color)
+            .foregroundStyle(mutedValue ? theme.fgMutedColor : theme.fgOnSurfaceRaisedColor)
             .multilineTextAlignment(.trailing)
         }
     }

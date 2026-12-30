@@ -24,6 +24,7 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
         self.onQuit = onQuit
 
         self.menu = NSMenu(title: "VPN")
+        self.menu.autoenablesItems = false
         super.init()
         self.menu.delegate = self
         rebuildMenu()
@@ -57,14 +58,14 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
                 keyEquivalent: ""
             )
             disconnectItem.target = self
-            disconnectItem.image = NSImage(systemSymbolName: "bolt.slash", accessibilityDescription: "Disconnect")
+            disconnectItem.image = Self.symbolImage("power", description: "Disconnect")
             menu.addItem(disconnectItem)
 
         case .disconnecting(let id):
             let target = manager.profiles.first(where: { $0.id == id }) ?? manager.activeProfile
             let title = target.map { "Disconnecting \($0.displayName)…" } ?? "Disconnecting…"
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Disconnecting")
+            item.image = Self.symbolImage("arrow.triangle.2.circlepath", description: "Disconnecting")
             item.isEnabled = false
             menu.addItem(item)
 
@@ -72,7 +73,7 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
             let target = manager.profiles.first(where: { $0.id == id })
             let title = target.map { "Connecting \($0.displayName)…" } ?? "Connecting…"
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Connecting")
+            item.image = Self.symbolImage("arrow.triangle.2.circlepath", description: "Connecting")
             item.isEnabled = false
             menu.addItem(item)
 
@@ -84,12 +85,12 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
                     keyEquivalent: ""
                 )
                 connectItem.target = self
-                connectItem.image = NSImage(systemSymbolName: "bolt.shield", accessibilityDescription: "Connect")
+                connectItem.image = Self.symbolImage("power", description: "Connect")
                 connectItem.isEnabled = manager.toolchain.isReady
                 menu.addItem(connectItem)
             } else {
                 let connectItem = NSMenuItem(title: "Connect", action: nil, keyEquivalent: "")
-                connectItem.image = NSImage(systemSymbolName: "bolt.shield", accessibilityDescription: "Connect")
+                connectItem.image = Self.symbolImage("power", description: "Connect")
                 connectItem.isEnabled = false
                 menu.addItem(connectItem)
             }
@@ -99,8 +100,7 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
         if !manager.profiles.isEmpty {
             menu.addItem(.separator())
 
-            let header = NSMenuItem(title: "Profiles", action: nil, keyEquivalent: "")
-            header.isEnabled = false
+            let header = NSMenuItem.sectionHeader(title: "Profiles")
             menu.addItem(header)
 
             let activeID = manager.state.activeProfileID
@@ -119,10 +119,13 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
                 item.representedObject = profile.id
                 if isConnectedToProfile {
                     item.state = .on
+                    item.image = Self.symbolImage("checkmark.shield.fill", description: "Connected profile")
                 } else if isTransitioningProfile {
                     item.state = .mixed
+                    item.image = Self.symbolImage("arrow.triangle.2.circlepath", description: "Connecting profile")
                 } else {
                     item.state = .off
+                    item.image = Self.symbolImage("shield", description: "Profile")
                 }
                 item.isEnabled = !manager.state.isTransitioning && manager.toolchain.isReady && !isConnectedToProfile
                 menu.addItem(item)
@@ -225,6 +228,12 @@ public final class VPNStatusMenuController: NSObject, NSMenuDelegate {
     }
 
     // MARK: - Menu Actions
+
+    private static func symbolImage(_ name: String, description: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+        image?.isTemplate = true
+        return image
+    }
 
     @objc private func handleConnectSelected() {
         guard let target = manager.selectedProfile else { return }

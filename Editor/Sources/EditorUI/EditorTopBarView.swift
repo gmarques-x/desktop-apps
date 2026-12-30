@@ -33,7 +33,8 @@ public struct EditorTopBarView: View {
 
                 HStack(spacing: 5) {
                     Text(activeTab.title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(DotfilesTypography.windowTitle)
+                        .tracking(-0.15)
                         .foregroundStyle(theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -122,11 +123,18 @@ public struct EditorTopBarView: View {
                 .padding(.vertical, 2)
                 .background(
                     RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
-                        .fill(reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.85))
+                        .fill(theme.surfaceRaisedColor)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                         .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: theme.adaptiveShadowColor(darkOpacity: 0.14, lightOpacity: 0.05),
+                    radius: 1.5,
+                    x: 0,
+                    y: 1
                 )
 
                 HStack(spacing: 2) {
@@ -212,18 +220,18 @@ public struct EditorFindBarView: View {
                 if hasMatches {
                     let displayIdx = ((activeTab.activeSearchMatchIndex % activeTab.searchMatchCount) + activeTab.searchMatchCount) % activeTab.searchMatchCount
                     Text("\(displayIdx + 1)/\(activeTab.searchMatchCount)")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .font(DotfilesTypography.secondary.weight(.medium).monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
                 } else {
                     Text("0/0 · No matches")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .font(DotfilesTypography.secondary.weight(.medium).monospacedDigit())
                         .foregroundStyle(theme.statusForegroundColor(for: .orange))
                         .lineLimit(1)
                 }
             } else {
                 Text("Find & Replace")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(DotfilesTypography.secondary.weight(.medium))
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
             }

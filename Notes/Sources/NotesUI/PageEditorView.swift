@@ -208,13 +208,9 @@ public struct PageEditorView: View {
                 ) {
                     HStack(spacing: 8) {
                         Button("Reload") { store.reloadActivePageFromDisk() }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(theme.statusForegroundColor(for: .orange))
+                            .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                         Button("Keep Mine") { store.dismissConflictKeepMine() }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(theme.fgMutedColor)
+                            .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -287,28 +283,25 @@ public struct PageEditorView: View {
 
             // Multi-block selection toolbar
             if vm.selectedBlockIDs.count > 1 {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Text("\(vm.selectedBlockIDs.count) blocks selected")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBg1Color)
+                        .font(DotfilesTypography.controlStrong)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                     Spacer()
                     Button("Copy") { copySelectedBlocks(doc: doc) }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
                     Button("Delete", role: .destructive) { deleteSelectedBlocks(doc: doc) }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.statusForegroundColor(for: .red))
+                        .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme))
                     Button("Clear") { vm.selectedBlockIDs.removeAll() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.fgMutedColor)
+                        .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme))
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(theme.bg1Color)
-                .overlay(alignment: .bottom) { DotfilesDivider(theme: theme, subtle: true) }
+                .padding(.vertical, 7)
+                .background(theme.surfaceRaisedColor)
+                .overlay(alignment: .bottom) {
+                    DotfilesDivider(theme: theme, subtle: true)
+                        .allowsHitTesting(false)
+                }
             }
 
             ZStack(alignment: .top) {
@@ -883,15 +876,13 @@ public struct PageEditorView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.fgSubtleColor)
                     .accessibilityHidden(true)
-                Text("Backlinks")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(theme.fgMutedColor)
+                DotfilesSectionHeader("Backlinks", style: .sidebar, theme: theme)
                 Text("\(store.backlinks.count)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .font(DotfilesTypography.secondary.monospacedDigit())
                     .foregroundStyle(theme.fgSubtleColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(theme.bg1Color))
+                    .background(Capsule().fill(theme.fgColor.opacity(theme.isDark ? 0.07 : 0.06)))
             }
 
             DotfilesFlowLayout(spacing: 8, lineSpacing: 8) {
@@ -905,19 +896,20 @@ public struct PageEditorView: View {
                                 .foregroundStyle(theme.accentForegroundColor)
                                 .accessibilityHidden(true)
                             Text(entry.title)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(theme.fgOnBg1Color)
+                                .font(DotfilesTypography.control)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
                             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                .fill(theme.bg1Color)
+                                .fill(theme.surfaceRaisedColor)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                                .allowsHitTesting(false)
                         )
                     }
                     .buttonStyle(
@@ -947,12 +939,13 @@ public struct PageEditorView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                .fill(theme.bg1Color)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
+                .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.25, lightOpacity: 0.12), radius: 8, y: 3)
     }
@@ -976,36 +969,35 @@ public struct PageEditorView: View {
                 .onTapGesture { vm.linkPromptVisible = false }
             VStack(alignment: .leading, spacing: 12) {
                 Text("Insert Link")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBg1Color)
+                    .font(DotfilesTypography.pageTitle)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                 TextField("https://example.com", text: Binding(
                     get: { vm.linkPromptURL },
                     set: { vm.linkPromptURL = $0 }
                 ))
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { applyPendingLink() }
-                HStack {
+                HStack(spacing: 8) {
                     Spacer()
                     Button("Cancel") { vm.linkPromptVisible = false }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(theme.fgMutedColor)
+                        .buttonStyle(SuiteButtonStyle(.ghost, theme: theme))
                         .keyboardShortcut(.cancelAction)
                     Button("Apply") { applyPendingLink() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.accentForegroundColor)
+                        .buttonStyle(SuiteButtonStyle(.primary, theme: theme))
                 }
             }
-            .padding(16)
+            .padding(18)
             .frame(width: 320)
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .fill(theme.bg1Color)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                    .allowsHitTesting(false)
             )
+            .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.36, lightOpacity: 0.16), radius: 18, y: 6)
             .padding(.top, 90)
         }
     }

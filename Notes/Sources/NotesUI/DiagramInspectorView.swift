@@ -21,7 +21,7 @@ public struct DiagramInspectorView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            DotfilesSectionHeader("INSPECTOR", theme: theme)
+            DotfilesSectionHeader("Inspector", style: .group, theme: theme)
 
             if let node = controller.selectedNode {
                 nodeInspector(node)
@@ -30,20 +30,16 @@ public struct DiagramInspectorView: View {
             } else if controller.selectedNodeIDs.count > 1 {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(controller.selectedNodeIDs.count) items selected")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(DotfilesTypography.control)
                         .foregroundStyle(theme.fgMutedColor)
                     Button("Duplicate (⌘D)") { controller.duplicateSelection() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.accentForegroundColor)
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
                     Button("Delete Selected", role: .destructive) { controller.deleteSelection() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.statusForegroundColor(for: .red))
+                        .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme, fullWidth: true))
                 }
             } else {
                 Text("Select a shape or connector to edit its style, colors, and arrows.")
-                    .font(.system(size: 12))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
             }
 
@@ -72,7 +68,7 @@ public struct DiagramInspectorView: View {
         let isResolved = preview?.status == .resolved
 
         VStack(alignment: .leading, spacing: 12) {
-            section("LINKED NOTE") {
+            section("Linked note") {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Image(systemName: isResolved ? "doc.text.fill" : "exclamationmark.triangle.fill")
@@ -114,12 +110,13 @@ public struct DiagramInspectorView: View {
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(theme.bg1Color)
+                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
+                        .fill(theme.surfaceRaisedColor)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                         .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                        .allowsHitTesting(false)
                 )
 
                 HStack(spacing: 6) {
@@ -138,7 +135,7 @@ public struct DiagramInspectorView: View {
                 }
             }
 
-            section("CARD TITLE OVERRIDE") {
+            section("Card title override") {
                 TextField("Use live note title", text: Binding(
                     get: { node.text },
                     set: { text in controller.updateNode(node.id) { $0.text = text } }
@@ -146,7 +143,7 @@ public struct DiagramInspectorView: View {
                 .textFieldStyle(.roundedBorder)
             }
 
-            section("ACCENT COLOR") {
+            section("Accent color") {
                 colorSwatches(selected: node.strokeColor) { color in
                     controller.updateNode(node.id) {
                         $0.strokeColor = color
@@ -155,43 +152,30 @@ public struct DiagramInspectorView: View {
                 }
             }
 
-            section("ORDER") {
+            section("Order") {
                 HStack(spacing: 8) {
                     Button("Forward") { controller.bringForward() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(theme.bg1Color))
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
                     Button("Back") { controller.sendBackward() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(theme.bg1Color))
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
                 }
             }
 
             DotfilesDivider(theme: theme, subtle: true)
             Button("Duplicate") { controller.duplicateSelection() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.accentForegroundColor)
+                .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
             Button("Remove Card", role: .destructive) { controller.deleteSelection() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.statusForegroundColor(for: .red))
+                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme, fullWidth: true))
         }
     }
 
     @ViewBuilder
     private func standardNodeInspector(_ node: DiagramNode) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            section("SHAPE") {
+            section("Shape") {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                     ForEach(DiagramNodeKind.shapeCases, id: \.rawValue) { kind in
+                        let isSelected = node.kind == kind
                         Button {
                             controller.updateNode(node.id) { $0.kind = kind }
                         } label: {
@@ -200,18 +184,18 @@ public struct DiagramInspectorView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 26)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(node.kind == kind ? theme.selectionBgColor : theme.bg1Color)
+                                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                                        .fill(isSelected ? theme.sidebarSelectionBgColor : theme.surfaceRaisedColor)
                                 )
-                                .foregroundStyle(node.kind == kind ? theme.accentForegroundColor : theme.fgMutedColor)
+                                .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius))
                         .help(kind.displayName)
                     }
                 }
             }
 
-            section("LABEL") {
+            section("Label") {
                 TextField("Text", text: Binding(
                     get: { node.text },
                     set: { text in controller.updateNode(node.id) { $0.text = text } }
@@ -219,7 +203,7 @@ public struct DiagramInspectorView: View {
                 .textFieldStyle(.roundedBorder)
             }
 
-            section("COLOR") {
+            section("Color") {
                 colorSwatches(selected: node.strokeColor) { color in
                     controller.updateNode(node.id) {
                         $0.strokeColor = color
@@ -228,68 +212,58 @@ public struct DiagramInspectorView: View {
                 }
             }
 
-            section("STROKE") {
+            section("Stroke") {
                 Slider(value: Binding(
                     get: { node.strokeWidth },
                     set: { w in controller.updateNode(node.id) { $0.strokeWidth = w } }
                 ), in: 1...4, step: 0.5)
             }
 
-            section("ORDER") {
+            section("Order") {
                 HStack(spacing: 8) {
                     Button("Forward") { controller.bringForward() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(theme.bg1Color))
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
                     Button("Back") { controller.sendBackward() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.fgOnBg1Color)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(theme.bg1Color))
+                        .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
                 }
             }
 
-            Divider()
+            DotfilesDivider(theme: theme, subtle: true)
             Button("Duplicate") { controller.duplicateSelection() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.accentForegroundColor)
+                .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme, fullWidth: true))
             Button("Delete", role: .destructive) { controller.deleteSelection() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.statusForegroundColor(for: .red))
+                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme, fullWidth: true))
         }
     }
 
     @ViewBuilder
     private func edgeInspector(_ edge: DiagramEdge) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            section("ROUTE STYLE") {
+            section("Route style") {
                 HStack(spacing: 4) {
                     ForEach(DiagramEdgeStyle.allCases, id: \.rawValue) { style in
-                        Button(style.displayName) {
+                        let isSelected = edge.style == style
+                        Button {
                             controller.updateEdge(edge.id) { $0.style = style }
+                        } label: {
+                            Text(style.displayName)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                                        .fill(isSelected ? theme.sidebarSelectionBgColor : theme.surfaceRaisedColor)
+                                )
+                                .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(edge.style == style ? theme.selectionBgColor : theme.bg1Color)
-                        )
-                        .foregroundStyle(edge.style == style ? theme.accentForegroundColor : theme.fgMutedColor)
+                        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius))
                     }
                 }
             }
 
-            section("LABEL") {
+            section("Label") {
                 TextField("Label", text: Binding(
                     get: { edge.label },
                     set: { text in controller.updateEdge(edge.id) { $0.label = text } }
@@ -297,16 +271,16 @@ public struct DiagramInspectorView: View {
                 .textFieldStyle(.roundedBorder)
             }
 
-            section("COLOR") {
+            section("Color") {
                 colorSwatches(selected: edge.strokeColor) { color in
                     controller.updateEdge(edge.id) { $0.strokeColor = color }
                 }
             }
 
-            section("ARROWS") {
+            section("Arrows") {
                 HStack {
                     Text("End")
-                        .font(.system(size: 11.5))
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgMutedColor)
                     Spacer()
                     Picker("", selection: Binding(
@@ -322,7 +296,7 @@ public struct DiagramInspectorView: View {
                 }
                 HStack {
                     Text("Start")
-                        .font(.system(size: 11.5))
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgMutedColor)
                     Spacer()
                     Picker("", selection: Binding(
@@ -342,13 +316,11 @@ public struct DiagramInspectorView: View {
                 get: { edge.dashed },
                 set: { d in controller.updateEdge(edge.id) { $0.dashed = d } }
             ))
-            .font(.system(size: 12))
+            .font(DotfilesTypography.control)
 
-            Divider()
+            DotfilesDivider(theme: theme, subtle: true)
             Button("Delete Connector", role: .destructive) { controller.deleteSelection() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(theme.statusForegroundColor(for: .red))
+                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .compact, theme: theme, fullWidth: true))
         }
     }
 
@@ -374,10 +346,7 @@ public struct DiagramInspectorView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.5)
-                .foregroundStyle(theme.fgSubtleColor)
+            DotfilesSectionHeader(title, style: .sidebar, theme: theme)
             content()
         }
     }

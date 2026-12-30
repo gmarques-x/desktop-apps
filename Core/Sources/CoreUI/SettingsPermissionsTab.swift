@@ -26,57 +26,65 @@ extension SettingsView {
         let requiredPermissions = CorePermission.allCases.filter(\.isRequired)
         let optionalPermissions = CorePermission.allCases.filter { !$0.isRequired }
 
-        return VStack(alignment: .leading, spacing: DotfilesDesignTokens.sectionSpacing) {
+        return VStack(alignment: .leading, spacing: DotfilesDesignTokens.detailSectionSpacing) {
             configErrorSection
 
-            cardSection {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: active ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
-                        .font(.title2)
-                        .foregroundStyle(active ? theme.statusForegroundColor(for: .green) : theme.statusForegroundColor(for: .orange))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(active ? "Engine Active" : pausedHeadline)
-                            .font(.headline)
-                            .foregroundStyle(theme.fgOnBg1Color)
+            if !active {
+                DotfilesBannerCard(
+                    title: pausedHeadline,
+                    message: statusMessage,
+                    systemImage: "exclamationmark.triangle.fill",
+                    semantic: .orange,
+                    theme: theme
+                )
+            } else {
+                cardSection {
+                    HStack(alignment: .top, spacing: 10) {
+                        DotfilesStatusIndicator("Engine active", semantic: .green, theme: theme)
+                            .padding(.top, 1)
                         Text(statusMessage)
-                            .font(.callout)
+                            .font(DotfilesTypography.secondary)
                             .foregroundStyle(theme.fgMutedColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
-            cardSection("Required for Core Engine") {
+            cardSection("Required") {
                 ForEach(Array(requiredPermissions.enumerated()), id: \.element) { idx, permission in
-                    if idx > 0 { cardDivider }
-                    permissionRow(permission, granted: isPermissionGranted(permission))
+                    permissionRow(
+                        permission,
+                        granted: isPermissionGranted(permission),
+                        showsTopDivider: idx > 0
+                    )
                 }
             }
 
             cardSection("Optional") {
                 ForEach(Array(optionalPermissions.enumerated()), id: \.element) { idx, permission in
-                    if idx > 0 { cardDivider }
-                    permissionRow(permission, granted: isPermissionGranted(permission))
+                    permissionRow(
+                        permission,
+                        granted: isPermissionGranted(permission),
+                        showsTopDivider: idx > 0
+                    )
                 }
             }
 
-            cardSection {
-                HStack {
-                    Text("Core detects permission changes automatically without restarting.")
-                        .font(.caption)
-                        .foregroundStyle(theme.fgMutedColor)
-                    Spacer()
-                    Button {
-                        model.permissions.refresh()
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
-                    .accessibilityLabel("Refresh permission status")
+            HStack {
+                Text("Core detects permission changes automatically without restarting.")
+                    .font(DotfilesTypography.secondary)
+                    .foregroundStyle(theme.fgMutedColor)
+                Spacer()
+                Button {
+                    model.permissions.refresh()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
+                .accessibilityLabel("Refresh permission status")
             }
+            .padding(.horizontal, 2)
         }
     }
 
@@ -89,50 +97,56 @@ extension SettingsView {
         }
     }
 
-    private func permissionRow(_ permission: CorePermission, granted: Bool) -> some View {
+    private func permissionSymbol(for permission: CorePermission) -> String {
+        switch permission {
+        case .accessibility: return "figure.stand"
+        case .inputMonitoring: return "keyboard"
+        case .screenRecording: return "display"
+        case .fullDiskAccess: return "internaldrive"
+        }
+    }
+
+    private func permissionRow(_ permission: CorePermission, granted: Bool, showsTopDivider: Bool) -> some View {
         let theme = model.theme
 
-        return HStack(alignment: .center, spacing: 12) {
-            Image(
-                systemName: granted
-                    ? "checkmark.circle.fill"
-                    : (permission.isRequired ? "exclamationmark.triangle.fill" : "info.circle.fill")
-            )
-            .foregroundStyle(
-                granted
-                    ? theme.statusForegroundColor(for: .green)
-                    : (permission.isRequired ? theme.statusForegroundColor(for: .orange) : theme.accentForegroundColor)
-            )
-            .font(.title3)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(permission.title)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(theme.fgOnBg1Color)
-                Text(permission.purpose)
-                    .font(.caption)
-                    .foregroundStyle(theme.fgMutedColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 8)
-
+        return DotfilesSettingRow(
+            permission.title,
+            subtitle: permission.purpose,
+            systemImage: permissionSymbol(for: permission),
+            showsTopDivider: showsTopDivider,
+            theme: theme
+        ) {
             if granted {
-                DotfilesStatusPill("Granted", semantic: .green, systemImage: "checkmark", theme: theme)
-                    .accessibilityLabel("\(permission.title), Granted")
-            } else {
-                Button("Open System Settings") {
-                    model.permissions.request(permission)
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.statusForegroundColor(for: .green))
+                        .accessibilityHidden(true)
+                    Text("Granted")
+                        .font(DotfilesTypography.control)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                 }
-                .buttonStyle(
-                    SuiteButtonStyle(
-                        permission.isRequired ? .primary : .secondary,
-                        size: .compact,
-                        theme: theme
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(permission.title), Granted")
+            } else {
+                HStack(spacing: 10) {
+                    if !permission.isRequired {
+                        Text("Off")
+                            .font(DotfilesTypography.secondary)
+                            .foregroundStyle(theme.fgMutedColor)
+                    }
+                    Button("Open System Settings") {
+                        model.permissions.request(permission)
+                    }
+                    .buttonStyle(
+                        SuiteButtonStyle(
+                            permission.isRequired ? .primary : .secondary,
+                            size: .compact,
+                            theme: theme
+                        )
                     )
-                )
-                .accessibilityLabel("Grant \(permission.title) permission")
+                    .accessibilityLabel("Grant \(permission.title) permission")
+                }
             }
         }
     }

@@ -42,9 +42,17 @@ public struct DotfilesWindowDragArea: NSViewRepresentable {
 
 // MARK: - 40pt Full-Bleed Top Bar
 
+public enum DotfilesTopBarSurface: Equatable, Sendable {
+    /// Sidebar / chrome surface (`theme.bgDimColor`).
+    case chrome
+    /// Main work canvas surface (`theme.bgColor`).
+    case canvas
+}
+
 public struct DotfilesTopBar<Leading: View, Center: View, Trailing: View>: View {
     private let theme: DotfilesThemePalette
     private let leadingTrafficLightInset: CGFloat
+    private let surface: DotfilesTopBarSurface
     private let leading: Leading
     private let center: Center
     private let trailing: Trailing
@@ -52,12 +60,14 @@ public struct DotfilesTopBar<Leading: View, Center: View, Trailing: View>: View 
     public init(
         theme: DotfilesThemePalette,
         leadingTrafficLightInset: CGFloat = 68,
+        surface: DotfilesTopBarSurface = .chrome,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder center: () -> Center,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.theme = theme
         self.leadingTrafficLightInset = leadingTrafficLightInset
+        self.surface = surface
         self.leading = leading()
         self.center = center()
         self.trailing = trailing()
@@ -86,7 +96,7 @@ public struct DotfilesTopBar<Leading: View, Center: View, Trailing: View>: View 
             .padding(.trailing, 12)
         }
         .frame(height: DotfilesDesignTokens.toolbarHeight)
-        .background(theme.bgDimColor)
+        .background(surface == .chrome ? theme.bgDimColor : theme.bgColor)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(theme.dividerColor)
@@ -99,12 +109,14 @@ public extension DotfilesTopBar where Center == EmptyView {
     init(
         theme: DotfilesThemePalette,
         leadingTrafficLightInset: CGFloat = 68,
+        surface: DotfilesTopBarSurface = .chrome,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.init(
             theme: theme,
             leadingTrafficLightInset: leadingTrafficLightInset,
+            surface: surface,
             leading: leading,
             center: { EmptyView() },
             trailing: trailing
@@ -116,11 +128,13 @@ public extension DotfilesTopBar where Center == EmptyView, Trailing == EmptyView
     init(
         theme: DotfilesThemePalette,
         leadingTrafficLightInset: CGFloat = 68,
+        surface: DotfilesTopBarSurface = .chrome,
         @ViewBuilder leading: () -> Leading
     ) {
         self.init(
             theme: theme,
             leadingTrafficLightInset: leadingTrafficLightInset,
+            surface: surface,
             leading: leading,
             center: { EmptyView() },
             trailing: { EmptyView() }
@@ -153,7 +167,7 @@ public struct DotfilesCardSurface<Content: View>: View {
             .padding(padding)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(theme.bg1Color)
+                    .fill(theme.surfaceRaisedColor)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -163,19 +177,38 @@ public struct DotfilesCardSurface<Content: View>: View {
 }
 
 public struct DotfilesSectionHeader: View {
-    private let title: String
+    public enum Style: Equatable, Sendable {
+        /// Quiet sentence-case sidebar/caption section label (`11.5pt` semibold, muted).
+        case sidebar
+        /// Content group heading (`13pt` semibold, primary foreground).
+        case group
+    }
+
+    public let title: String
+    public let style: Style
     private let theme: DotfilesThemePalette
 
-    public init(_ title: String, theme: DotfilesThemePalette) {
+    public init(_ title: String, style: Style = .sidebar, theme: DotfilesThemePalette) {
         self.title = title
+        self.style = style
         self.theme = theme
     }
 
+    /// Sentence-case title rendered without forced uppercasing.
+    public var displayTitle: String { title }
+
     public var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.6)
-            .foregroundStyle(theme.fgMutedColor)
+        switch style {
+        case .sidebar:
+            Text(displayTitle)
+                .font(DotfilesTypography.sidebarSectionLabel)
+                .foregroundStyle(theme.fgMutedColor)
+        case .group:
+            Text(displayTitle)
+                .font(DotfilesTypography.sectionTitle)
+                .tracking(-0.1)
+                .foregroundStyle(theme.fgOnBgColor)
+        }
     }
 }
 
@@ -377,10 +410,18 @@ private struct SuiteButtonBody: View {
             .overlay(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                     .strokeBorder(
-                        isFocused && isEnabled ? theme.accentColor : Color.clear,
+                        isFocused && isEnabled ? theme.focusRingColor : Color.clear,
                         lineWidth: DotfilesDesignTokens.focusRingWidth
                     )
                     .allowsHitTesting(false)
+            )
+            .shadow(
+                color: showsSubtleShadow(pressed: pressed)
+                    ? theme.adaptiveShadowColor(darkOpacity: 0.16, lightOpacity: 0.06)
+                    : .clear,
+                radius: 1.5,
+                x: 0,
+                y: 1
             )
             .contentShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous))
             .opacity(isEnabled ? 1.0 : 0.45)
@@ -395,6 +436,10 @@ private struct SuiteButtonBody: View {
             .onHover { hovering in
                 hoverModel.isHovered = hovering
             }
+    }
+
+    private func showsSubtleShadow(pressed: Bool) -> Bool {
+        kind == .secondary && !isActive && !pressed && isEnabled
     }
 
     private var labelWeight: Font.Weight {
@@ -442,11 +487,11 @@ private struct SuiteButtonBody: View {
             return Color.clear
         case .secondary:
             if isActive {
-                return theme.accentColor.opacity(0.55)
+                return theme.accentColor.opacity(0.36)
             }
             return theme.cardBorderColor
         case .dangerSubtle:
-            return theme.redColor.opacity(hovered ? 0.65 : 0.42)
+            return theme.redColor.opacity(hovered ? 0.50 : 0.32)
         case .ghost:
             return Color.clear
         }
@@ -506,13 +551,13 @@ private struct DotfilesPlainFocusButtonBody: View {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
-                        isFocused && isEnabled ? theme.accentColor : Color.clear,
+                        isFocused && isEnabled ? theme.focusRingColor : Color.clear,
                         lineWidth: DotfilesDesignTokens.focusRingWidth
                     )
                     .allowsHitTesting(false)
             )
             .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .opacity(configuration.isPressed && isEnabled ? 0.85 : 1.0)
+            .opacity(configuration.isPressed && isEnabled ? 0.82 : 1.0)
             .animation(
                 DotfilesMotion.animation(.easeOut(duration: DotfilesMotion.quickDuration), reduceMotion: reduceMotion),
                 value: hovered
@@ -550,7 +595,7 @@ public struct DotfilesFocusRingModifier: ViewModifier {
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(
-                            active ? theme.accentColor : Color.clear,
+                            active ? theme.focusRingColor : Color.clear,
                             lineWidth: DotfilesDesignTokens.focusRingWidth
                         )
                         .allowsHitTesting(false)
@@ -560,7 +605,7 @@ public struct DotfilesFocusRingModifier: ViewModifier {
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(
-                            active ? theme.accentColor : Color.clear,
+                            active ? theme.focusRingColor : Color.clear,
                             lineWidth: DotfilesDesignTokens.focusRingWidth
                         )
                         .allowsHitTesting(false)
@@ -606,11 +651,11 @@ public struct DotfilesStatusPill: View {
         let base = theme.semanticColor(for: semantic)
         let fg = theme.statusForegroundColor(for: semantic)
         let fill: Color = semantic == .neutral
-            ? theme.bg2Color.opacity(0.72)
-            : base.opacity(0.15)
+            ? theme.fgColor.opacity(theme.isDark ? 0.07 : 0.06)
+            : base.opacity(0.12)
         let stroke: Color = semantic == .neutral
             ? theme.cardBorderColor
-            : base.opacity(0.34)
+            : base.opacity(0.24)
 
         HStack(spacing: 4) {
             if let systemImage {
@@ -619,7 +664,7 @@ public struct DotfilesStatusPill: View {
                     .accessibilityHidden(true)
             }
             Text(text)
-                .font(.system(size: 10, weight: .semibold, design: monospaced ? .monospaced : .default))
+                .font(.system(size: 10.5, weight: .semibold, design: monospaced ? .monospaced : .default))
                 .monospacedDigit()
         }
         .foregroundStyle(fg)
@@ -844,14 +889,14 @@ private struct DotfilesIconTileButtonBody: View {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
-                        isActive ? theme.accentColor.opacity(0.55) : Color.clear,
+                        isActive ? theme.accentColor.opacity(0.38) : Color.clear,
                         lineWidth: 1
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
-                        isFocused && isEnabled ? theme.accentColor : Color.clear,
+                        isFocused && isEnabled ? theme.focusRingColor : Color.clear,
                         lineWidth: DotfilesDesignTokens.focusRingWidth
                     )
                     .allowsHitTesting(false)
@@ -956,11 +1001,11 @@ public struct DotfilesBannerCard<Trailing: View>: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                .fill(base.opacity(0.14))
+                .fill(base.opacity(theme.isDark ? 0.11 : 0.09))
         )
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                .strokeBorder(base.opacity(0.45), lineWidth: 1)
+                .strokeBorder(base.opacity(0.32), lineWidth: 1)
         )
     }
 }
@@ -1014,7 +1059,7 @@ public struct DotfilesCursorArea: NSViewRepresentable {
     }
 }
 
-/// Shared navigation sidebar row with consistent `28pt` height, `tileRadius`, `12.5pt` label,
+/// Shared navigation sidebar row with consistent `30pt` minimum height, `tileRadius`, soft accent wash,
 /// WCAG-safe active/hover contrast, keyboard focus ring, and `.isSelected` accessibility trait.
 public struct DotfilesSidebarRow<Trailing: View>: View {
     private let title: String
@@ -1045,10 +1090,10 @@ public struct DotfilesSidebarRow<Trailing: View>: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(iconColor ?? (isSelected ? theme.accentForegroundColor : theme.fgMutedColor))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(iconColor ?? (isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor))
                     .frame(width: 16)
                     .accessibilityHidden(true)
 
@@ -1062,19 +1107,12 @@ public struct DotfilesSidebarRow<Trailing: View>: View {
 
                 trailing
             }
-            .padding(.horizontal, 9)
-            .frame(minHeight: 28)
+            .padding(.horizontal, 10)
+            .frame(minHeight: DotfilesDesignTokens.sidebarRowMinHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                     .fill(isSelected ? theme.sidebarSelectionBgColor : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? theme.accentColor.opacity(0.40) : Color.clear,
-                        lineWidth: 1
-                    )
             )
         }
         .buttonStyle(
@@ -1181,7 +1219,7 @@ public struct DotfilesSearchField: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        field.textColor = theme.nsFgOnBg1Color
+        field.textColor = theme.nsFgOnSurfaceRaisedColor
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.placeholderAttributedString = placeholderString()
@@ -1206,7 +1244,7 @@ public struct DotfilesSearchField: NSViewRepresentable {
 
     public func updateNSView(_ nsView: DotfilesSearchNSTextField, context: Context) {
         context.coordinator.parent = self
-        nsView.textColor = theme.nsFgOnBg1Color
+        nsView.textColor = theme.nsFgOnSurfaceRaisedColor
         nsView.placeholderAttributedString = placeholderString()
         if nsView.stringValue != text {
             nsView.stringValue = text
@@ -1360,14 +1398,515 @@ public struct DotfilesSearchContainer: View {
         .frame(minHeight: 26)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
-                .fill(theme.bg1Color)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                 .strokeBorder(
-                    focusModel.isFocused ? theme.accentColor : theme.cardBorderColor,
+                    focusModel.isFocused ? theme.focusRingColor : theme.cardBorderColor,
                     lineWidth: focusModel.isFocused ? DotfilesDesignTokens.focusRingWidth : 1
                 )
+        )
+    }
+}
+
+// MARK: - Quiet Status Indicator, Keycap, Grouped Sections & Segmented Control
+
+/// Quiet dot + text status indicator (e.g. sidebar footer or inline active/idle readout).
+public struct DotfilesStatusIndicator: View {
+    public let text: String
+    public let semantic: DotfilesSemanticColor
+    public let isMuted: Bool
+    private let textColor: Color?
+    private let theme: DotfilesThemePalette
+
+    public init(
+        _ text: String,
+        semantic: DotfilesSemanticColor = .green,
+        isMuted: Bool = false,
+        textColor: Color? = nil,
+        theme: DotfilesThemePalette
+    ) {
+        self.text = text
+        self.semantic = semantic
+        self.isMuted = isMuted
+        self.textColor = textColor
+        self.theme = theme
+    }
+
+    public var body: some View {
+        let dotColor = isMuted ? theme.fgMutedColor : theme.statusForegroundColor(for: semantic)
+        HStack(spacing: 7) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
+                .accessibilityHidden(true)
+
+            Text(text)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(textColor ?? (isMuted ? theme.fgMutedColor : theme.fgOnBgDimColor))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Monospaced keyboard shortcut cap with restrained border and subtle bottom edge.
+public struct DotfilesKeycap: View {
+    public let text: String
+    private let theme: DotfilesThemePalette
+
+    public init(_ text: String, theme: DotfilesThemePalette) {
+        self.text = text
+        self.theme = theme
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(DotfilesTypography.mono)
+            .foregroundStyle(theme.fgMutedColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.keycapRadius, style: .continuous)
+                    .fill(theme.bgColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.keycapRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            )
+            .shadow(color: theme.strongBorderColor.opacity(0.65), radius: 0, x: 0, y: 1)
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// Sentence-case group heading paired with a restrained elevated surface container.
+public struct DotfilesGroupedSection<HeaderTrailing: View, Content: View>: View {
+    public let title: String
+    private let theme: DotfilesThemePalette
+    private let contentHorizontalPadding: CGFloat
+    private let contentVerticalPadding: CGFloat
+    private let headerSpacing: CGFloat
+    private let headerTrailing: HeaderTrailing
+    private let content: Content
+
+    public init(
+        _ title: String,
+        theme: DotfilesThemePalette,
+        contentHorizontalPadding: CGFloat = 14,
+        contentVerticalPadding: CGFloat = 2,
+        headerSpacing: CGFloat = 8,
+        @ViewBuilder headerTrailing: () -> HeaderTrailing,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.theme = theme
+        self.contentHorizontalPadding = contentHorizontalPadding
+        self.contentVerticalPadding = contentVerticalPadding
+        self.headerSpacing = headerSpacing
+        self.headerTrailing = headerTrailing()
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: headerSpacing) {
+            HStack(alignment: .center, spacing: 8) {
+                DotfilesSectionHeader(title, style: .group, theme: theme)
+                Spacer(minLength: 8)
+                headerTrailing
+            }
+            .padding(.horizontal, 1)
+
+            VStack(alignment: .leading, spacing: 0) {
+                content
+            }
+            .padding(.horizontal, contentHorizontalPadding)
+            .padding(.vertical, contentVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            )
+        }
+    }
+}
+
+public extension DotfilesGroupedSection where HeaderTrailing == EmptyView {
+    init(
+        _ title: String,
+        theme: DotfilesThemePalette,
+        contentHorizontalPadding: CGFloat = 14,
+        contentVerticalPadding: CGFloat = 2,
+        headerSpacing: CGFloat = 8,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            title,
+            theme: theme,
+            contentHorizontalPadding: contentHorizontalPadding,
+            contentVerticalPadding: contentVerticalPadding,
+            headerSpacing: headerSpacing,
+            headerTrailing: { EmptyView() },
+            content: content
+        )
+    }
+}
+
+/// Standard grouped settings/detail row with optional leading icon, title/subtitle stack, and trailing accessory.
+public struct DotfilesSettingRow<Accessory: View>: View {
+    public let title: String
+    public let subtitle: String?
+    public let systemImage: String?
+    private let showsTopDivider: Bool
+    private let minHeight: CGFloat
+    private let theme: DotfilesThemePalette
+    private let accessory: Accessory
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(
+        _ title: String,
+        subtitle: String? = nil,
+        systemImage: String? = nil,
+        showsTopDivider: Bool = false,
+        minHeight: CGFloat = DotfilesDesignTokens.settingsRowMinHeight,
+        theme: DotfilesThemePalette,
+        @ViewBuilder accessory: () -> Accessory
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.showsTopDivider = showsTopDivider
+        self.minHeight = minHeight
+        self.theme = theme
+        self.accessory = accessory()
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            if showsTopDivider {
+                DotfilesDivider(theme: theme, subtle: true)
+            }
+
+            HStack(alignment: .center, spacing: 12) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.fgMutedColor)
+                        .frame(width: 18)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(DotfilesTypography.bodyMedium)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(DotfilesTypography.secondary)
+                            .foregroundStyle(theme.fgMutedColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .opacity(isEnabled ? 1.0 : 0.5)
+
+                Spacer(minLength: 12)
+
+                accessory
+            }
+            .padding(.vertical, 8)
+            .frame(minHeight: minHeight, alignment: .center)
+        }
+    }
+}
+
+public extension DotfilesSettingRow where Accessory == EmptyView {
+    init(
+        _ title: String,
+        subtitle: String? = nil,
+        systemImage: String? = nil,
+        showsTopDivider: Bool = false,
+        minHeight: CGFloat = DotfilesDesignTokens.settingsRowMinHeight,
+        theme: DotfilesThemePalette
+    ) {
+        self.init(
+            title,
+            subtitle: subtitle,
+            systemImage: systemImage,
+            showsTopDivider: showsTopDivider,
+            minHeight: minHeight,
+            theme: theme,
+            accessory: { EmptyView() }
+        )
+    }
+}
+
+/// Option descriptor for `DotfilesSegmentedControl`.
+public struct DotfilesSegmentedOption<Value: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+    public let value: Value
+    public let title: String
+    public let accessibilityLabel: String?
+
+    public var id: Value { value }
+
+    public init(value: Value, title: String, accessibilityLabel: String? = nil) {
+        self.value = value
+        self.title = title
+        self.accessibilityLabel = accessibilityLabel
+    }
+}
+
+/// Restrained theme-aware segmented control with raised active segment and visible keyboard focus.
+public struct DotfilesSegmentedControl<Value: Hashable & Sendable>: View {
+    public let options: [DotfilesSegmentedOption<Value>]
+    @Binding private var selection: Value
+    private let theme: DotfilesThemePalette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        options: [DotfilesSegmentedOption<Value>],
+        selection: Binding<Value>,
+        theme: DotfilesThemePalette
+    ) {
+        self.options = options
+        self._selection = selection
+        self.theme = theme
+    }
+
+    public var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = selection == option.value
+                Button {
+                    DotfilesMotion.withReducedMotion(
+                        reduceMotion,
+                        animation: .easeOut(duration: DotfilesMotion.quickDuration)
+                    ) {
+                        selection = option.value
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? theme.fgOnSurfaceRaisedColor : theme.fgMutedColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.segmentedItemRadius, style: .continuous)
+                                .fill(isSelected ? theme.surfaceRaisedColor : Color.clear)
+                        )
+                        .shadow(
+                            color: isSelected ? theme.adaptiveShadowColor(darkOpacity: 0.22, lightOpacity: 0.08) : .clear,
+                            radius: 2,
+                            x: 0,
+                            y: 1
+                        )
+                        .lineLimit(1)
+                }
+                .buttonStyle(
+                    DotfilesPlainFocusButtonStyle(
+                        theme: theme,
+                        cornerRadius: DotfilesDesignTokens.segmentedItemRadius,
+                        hoverTint: isSelected ? nil : theme.sidebarHoverColor
+                    )
+                )
+                .accessibilityLabel(option.accessibilityLabel ?? option.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.segmentedRadius, style: .continuous)
+                .fill(theme.bgDimColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.segmentedRadius, style: .continuous)
+                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+        )
+    }
+}
+
+/// Quiet bottom status bar with hairline top divider and tabular numeral typography.
+public struct DotfilesBottomStatusBar<Leading: View, Trailing: View>: View {
+    private let theme: DotfilesThemePalette
+    private let surface: DotfilesTopBarSurface
+    private let leading: Leading
+    private let trailing: Trailing
+
+    public init(
+        theme: DotfilesThemePalette,
+        surface: DotfilesTopBarSurface = .canvas,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.theme = theme
+        self.surface = surface
+        self.leading = leading()
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            leading
+            Spacer(minLength: 8)
+            trailing
+        }
+        .font(DotfilesTypography.statusBar)
+        .monospacedDigit()
+        .foregroundStyle(theme.fgMutedColor)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
+        .frame(minHeight: DotfilesDesignTokens.paneStatusBarHeight)
+        .background(surface == .chrome ? theme.bgDimColor : theme.bgColor)
+        .overlay(alignment: .top) {
+            DotfilesDivider(theme: theme)
+        }
+    }
+}
+
+public extension DotfilesBottomStatusBar where Trailing == EmptyView {
+    init(
+        theme: DotfilesThemePalette,
+        surface: DotfilesTopBarSurface = .canvas,
+        @ViewBuilder leading: () -> Leading
+    ) {
+        self.init(
+            theme: theme,
+            surface: surface,
+            leading: leading,
+            trailing: { EmptyView() }
+        )
+    }
+}
+
+/// Quiet metric summary column (muted label above prominent tabular-numeral readout).
+public struct DotfilesMetricColumn: View {
+    public let label: String
+    public let value: String
+    public let subtitle: String?
+    private let theme: DotfilesThemePalette
+
+    public init(
+        label: String,
+        value: String,
+        subtitle: String? = nil,
+        theme: DotfilesThemePalette
+    ) {
+        self.label = label
+        self.value = value
+        self.subtitle = subtitle
+        self.theme = theme
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(DotfilesTypography.secondary)
+                .foregroundStyle(theme.fgMutedColor)
+                .lineLimit(1)
+
+            Text(value)
+                .font(DotfilesTypography.statValue)
+                .tracking(-0.3)
+                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(DotfilesTypography.secondary)
+                    .foregroundStyle(theme.fgSubtleColor)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Compact sidebar brand header pairing a rounded accent mark with the app or workspace title.
+public struct DotfilesSidebarBrandHeader<Trailing: View>: View {
+    public let title: String
+    public let systemImage: String
+    private let theme: DotfilesThemePalette
+    private let trailing: Trailing
+
+    public init(
+        title: String,
+        systemImage: String,
+        theme: DotfilesThemePalette,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.theme = theme
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        let baseFill = theme.primaryButtonFillSRGB(state: .idle)
+        let topFill = baseFill.blended(toward: .white, fraction: 0.16)
+
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    topFill.swiftUIColor,
+                                    baseFill.swiftUIColor
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(Color.white.opacity(theme.isDark ? 0.20 : 0.30), lineWidth: 1)
+                        )
+                        .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.24, lightOpacity: 0.12), radius: 2, x: 0, y: 1)
+
+                    Image(systemName: systemImage)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.primaryButtonForegroundColor(state: .idle))
+                        .accessibilityHidden(true)
+                }
+                .frame(width: 30, height: 30)
+
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.3)
+                    .foregroundStyle(theme.fgOnBgDimColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .accessibilityElement(children: .combine)
+
+            Spacer(minLength: 4)
+
+            trailing
+        }
+    }
+}
+
+public extension DotfilesSidebarBrandHeader where Trailing == EmptyView {
+    init(
+        title: String,
+        systemImage: String,
+        theme: DotfilesThemePalette
+    ) {
+        self.init(
+            title: title,
+            systemImage: systemImage,
+            theme: theme,
+            trailing: { EmptyView() }
         )
     }
 }

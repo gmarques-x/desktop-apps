@@ -77,9 +77,10 @@ public struct PaneContainerView: View {
                 .strokeBorder(
                     isDraggingSelf
                         ? theme.accentColor
-                        : (showFocusRing ? theme.accentColor.opacity(0.75) : theme.cardBorderColor),
+                        : (showFocusRing ? theme.accentColor.opacity(0.65) : theme.cardBorderColor),
                     lineWidth: isDraggingSelf ? 2 : (showFocusRing ? 1.5 : 1)
                 )
+                .allowsHitTesting(false)
         )
         .background(
             PaneActivationOverlay(isEnabled: !isHiddenByZoom && !store.dragController.isDragging) {
@@ -96,35 +97,37 @@ public struct PaneContainerView: View {
         let isTrash = tab.location.isTrash()
         let activeTransfer = store.operations.primaryActiveJob
 
+        let statusFont: Font = isCompactQuad ? .system(size: 10.5) : DotfilesTypography.statusBar
+
         return HStack(spacing: isCompactQuad ? 5 : 8) {
             if tab.location.isNetwork {
                 let count = store.networkMonitor.mountedShares.count + store.networkMonitor.discoveredHosts.count
                 Text("\(count) network item\(count == 1 ? "" : "s")")
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(statusFont.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
             } else if tab.isSearchActive {
                 if tab.isSearching {
                     Text("Searching…")
-                        .font(.system(size: 10.5))
+                        .font(statusFont)
                         .foregroundStyle(theme.fgMutedColor)
                 } else {
                     let count = tab.searchResults.count
                     Text(tab.searchReachedLimit ? "\(count)+ results" : "\(count) result\(count == 1 ? "" : "s")")
-                        .font(.system(size: 10.5).monospacedDigit())
+                        .font(statusFont.monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
                 }
             } else if selectedCount > 0 {
                 Text(isCompactQuad ? "\(selectedCount)/\(totalItems) sel" : "\(selectedCount) of \(totalItems) selected")
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(theme.fgOnBgDimColor)
+                    .font(statusFont.monospacedDigit())
+                    .foregroundStyle(theme.fgOnBgColor)
                 if selectedBytes > 0 || selectedEntries.contains(where: { !$0.isExpandable }) {
-                    Text("• \(FilesFormatters.formatSize(selectedBytes))")
-                        .font(.system(size: 10.5).monospacedDigit())
+                    Text("· \(FilesFormatters.formatSize(selectedBytes))")
+                        .font(statusFont.monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
                 }
             } else {
                 Text("\(totalItems) item\(totalItems == 1 ? "" : "s")")
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(statusFont.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
             }
 
@@ -162,7 +165,7 @@ public struct PaneContainerView: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(theme.accentColor.opacity(0.12)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 999))
                 .help("\(job.title) — Click to view Transfers")
             } else if store.operations.hasRecentIssues && isFocused {
                 Button {
@@ -179,7 +182,7 @@ public struct PaneContainerView: View {
                     .padding(.vertical, 1.5)
                     .background(Capsule().fill(theme.orangeColor.opacity(0.16)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 999))
                 .help("Click to review transfer errors or retry failed items")
             }
 
@@ -232,20 +235,21 @@ public struct PaneContainerView: View {
                 .accessibilityLabel("Empty Trash")
             } else if store.panes.count > 1 && isDraggingSelf {
                 Text("Release to swap")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(statusFont.weight(.medium))
                     .foregroundStyle(theme.accentForegroundColor)
             } else if !isCompactQuad, let space = tab.volumeSpaceInfo {
                 Text("\(FilesFormatters.formatSize(space.availableBytes)) free")
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(statusFont.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, isCompactQuad ? 7 : 10)
+        .padding(.horizontal, isCompactQuad ? 7 : 12)
         .frame(height: isCompactQuad ? 21 : DotfilesDesignTokens.paneStatusBarHeight)
-        .background(reduceTransparency ? theme.bgDimColor : theme.bgDimColor.opacity(0.82))
+        .background(theme.bgColor)
         .overlay(alignment: .top) {
-            DotfilesDivider(theme: theme, subtle: true)
+            DotfilesDivider(theme: theme)
+                .allowsHitTesting(false)
         }
     }
 }

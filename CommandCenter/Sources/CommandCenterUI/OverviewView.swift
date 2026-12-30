@@ -91,34 +91,29 @@ public struct OverviewView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let historicalSample = store.selectedHistorySample {
                     historicalReviewBanner(sample: historicalSample)
-                        .padding(.horizontal, CCDesign.pagePadding)
-                        .padding(.top, 12)
+                        .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
+                        .padding(.top, 14)
                 }
 
-                // 1. Five Selectable Resource Tiles
+                // 1. Unified Calm Resource Stats Strip (5 selectable metrics)
                 resourceTilesStrip(isWide: isWideTiles)
-                    .padding(.horizontal, CCDesign.pagePadding)
-                    .padding(.top, store.isReviewingHistory ? 10 : 14)
-                    .padding(.bottom, 14)
-
-                DotfilesDivider(theme: theme)
+                    .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
+                    .padding(.top, store.isReviewingHistory ? 12 : DotfilesDesignTokens.detailPagePadding)
+                    .padding(.bottom, DotfilesDesignTokens.detailSectionSpacing)
 
                 // 2. Wide Clean Area History Chart
                 timelineChartSection
-                    .padding(.horizontal, CCDesign.pagePadding)
-                    .padding(.vertical, 14)
-
-                DotfilesDivider(theme: theme)
+                    .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
+                    .padding(.bottom, DotfilesDesignTokens.detailSectionSpacing)
 
                 // 3. Compact Ranked Top Processes Table
                 topProcessesSection
-                    .padding(.top, 12)
 
                 DotfilesDivider(theme: theme, subtle: true)
 
                 // 4. Quiet Footer Strip (Related Logs / Recent Issues)
                 quietLogsFooterStrip
-                    .padding(.horizontal, CCDesign.pagePadding)
+                    .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
                     .padding(.vertical, 11)
             }
         }
@@ -134,16 +129,16 @@ public struct OverviewView: View {
         return HStack(spacing: 10) {
             Circle()
                 .fill(theme.cpuCopperStrokeColor)
-                .frame(width: 7, height: 7)
+                .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
                 .accessibilityHidden(true)
 
             Text("Reviewing \(clock)")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(theme.fgOnBg1Color)
+                .font(DotfilesTypography.mono.weight(.semibold))
+                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
 
             if !ageStr.isEmpty {
                 Text("(\(ageStr) ago · read-only snapshot)")
-                    .font(.system(size: 11))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
             }
@@ -153,25 +148,15 @@ public struct OverviewView: View {
             Button {
                 store.viewLogsAround(timestamp: sample.timestamp)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "text.magnifyingglass")
                         .font(.system(size: 10.5, weight: .medium))
+                        .accessibilityHidden(true)
                     Text("Captured logs (±15s): \(logCount)")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .monospacedDigit()
                 }
-                .foregroundStyle(theme.fgOnBg1Color)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
-                        .fill(theme.bg1Color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
-                        .strokeBorder(theme.cardBorderColor, lineWidth: 1)
-                )
             }
-            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: CCDesign.controlRadius))
+            .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
             .help("Open captured logs within ±15 seconds of \(clock)")
 
             Button {
@@ -180,33 +165,23 @@ public struct OverviewView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 10.5, weight: .semibold))
+                        .accessibilityHidden(true)
                     Text("Return to Live")
-                        .font(.system(size: 11, weight: .semibold))
                 }
-                .foregroundStyle(theme.cpuCopperForegroundColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
-                        .fill(theme.cpuCopperStrokeColor.opacity(0.14))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
-                        .strokeBorder(theme.cpuCopperStrokeColor.opacity(0.50), lineWidth: 1)
-                )
             }
-            .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: CCDesign.controlRadius))
+            .buttonStyle(SuiteButtonStyle(.primary, size: .compact, theme: theme))
             .help("Return to live telemetry (Esc)")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                .fill(theme.bg1Color.opacity(theme.isDark ? 0.72 : 0.85))
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
                 .strokeBorder(theme.cpuCopperStrokeColor.opacity(0.35), lineWidth: 1)
+                .allowsHitTesting(false)
         )
     }
 
@@ -215,47 +190,62 @@ public struct OverviewView: View {
     @ViewBuilder
     private func resourceTilesStrip(isWide: Bool) -> some View {
         let snap = store.displayedTelemetry
+        let metrics = OverviewResourceMetric.allCases
 
         if isWide {
-            HStack(spacing: 8) {
-                ForEach(OverviewResourceMetric.allCases) { metric in
-                    resourceTile(for: metric, snap: snap)
+            HStack(spacing: 0) {
+                ForEach(Array(metrics.enumerated()), id: \.element.id) { index, metric in
+                    if index > 0 {
+                        DotfilesDivider(theme: theme, axis: .vertical, subtle: true)
+                            .padding(.vertical, 10)
+                    }
+                    resourceTile(for: metric, snap: snap, grouped: true)
                 }
             }
+            .background(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
         } else {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 8)],
+                columns: [GridItem(.adaptive(minimum: 148, maximum: 260), spacing: 8)],
                 spacing: 8
             ) {
-                ForEach(OverviewResourceMetric.allCases) { metric in
-                    resourceTile(for: metric, snap: snap)
+                ForEach(metrics) { metric in
+                    resourceTile(for: metric, snap: snap, grouped: false)
                 }
             }
         }
     }
 
-    private func resourceTile(for metric: OverviewResourceMetric, snap: SystemTelemetrySnapshot) -> some View {
+    private func resourceTile(
+        for metric: OverviewResourceMetric,
+        snap: SystemTelemetrySnapshot,
+        grouped: Bool
+    ) -> some View {
         let strokeColor = theme.resourceStrokeColor(for: metric)
         let fgAccent = theme.resourceForegroundColor(for: metric)
-        let sparkValues = store.overviewMetricSparkline(for: metric)
         let isSelected = store.selectedOverviewMetric == metric
 
         let valueText: String
         let unitText: String
         let subtitle: String
-        let fixedMax: Double?
 
         switch metric {
         case .cpu:
             valueText = String(format: "%.1f", snap.cpu.totalPercent)
             unitText = "%"
             subtitle = String(format: "Usr %.0f%% · Sys %.0f%%", snap.cpu.userPercent, snap.cpu.systemPercent)
-            fixedMax = 100
         case .memory:
             valueText = String(format: "%.1f", snap.memory.usedGB)
             unitText = String(format: "/ %.0f GB", snap.memory.totalGB)
             subtitle = String(format: "%.0f%% · %@", snap.memory.usedPercent, snap.memory.pressureLevel.rawValue)
-            fixedMax = 100
         case .gpu:
             if let gpu = snap.thermal.gpuPercent {
                 valueText = String(format: "%.0f", gpu)
@@ -269,13 +259,11 @@ public struct OverviewView: View {
             } else {
                 subtitle = "Thermal: \(snap.thermal.thermalState)"
             }
-            fixedMax = 100
         case .network:
             let total = snap.network.downMbps + snap.network.upMbps
             valueText = total >= 100 ? String(format: "%.0f", total) : String(format: "%.1f", total)
             unitText = "Mbps"
             subtitle = String(format: "↓ %.1f · ↑ %.1f · %@", snap.network.downMbps, snap.network.upMbps, snap.network.displayInterfaceBadge)
-            fixedMax = nil
         case .disk:
             let totalIO = snap.disk.readMBps + snap.disk.writeMBps
             valueText = totalIO >= 100 ? String(format: "%.0f", totalIO) : String(format: "%.1f", totalIO)
@@ -283,7 +271,6 @@ public struct OverviewView: View {
             subtitle = snap.disk.freeBytes > 0
                 ? String(format: "R %.0f · W %.0f · %@", snap.disk.readMBps, snap.disk.writeMBps, snap.disk.freeString)
                 : String(format: "R %.0f · W %.0f MB/s", snap.disk.readMBps, snap.disk.writeMBps)
-            fixedMax = nil
         }
 
         return OverviewResourceTileView(
@@ -291,11 +278,10 @@ public struct OverviewView: View {
             valueText: valueText,
             unitText: unitText,
             subtitle: subtitle,
-            sparklineValues: sparkValues,
-            sparklineMax: fixedMax,
             strokeColor: strokeColor,
             fgAccentColor: fgAccent,
             isSelected: isSelected,
+            grouped: grouped,
             theme: theme
         ) {
             store.selectedOverviewMetric = metric
@@ -308,7 +294,6 @@ public struct OverviewView: View {
         let metric = store.selectedOverviewMetric
         let snap = store.displayedTelemetry
         let windowSamples = store.activeWindowSamples
-        let strokeColor = theme.resourceStrokeColor(for: metric)
         let fgAccent = theme.resourceForegroundColor(for: metric)
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -316,11 +301,11 @@ public struct OverviewView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     chartHeaderTitle(metric: metric, snap: snap, fgAccent: fgAccent)
                     Spacer(minLength: 8)
-                    chartWindowPicker(strokeColor: strokeColor, fgAccent: fgAccent)
+                    chartWindowPicker
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     chartHeaderTitle(metric: metric, snap: snap, fgAccent: fgAccent)
-                    chartWindowPicker(strokeColor: strokeColor, fgAccent: fgAccent)
+                    chartWindowPicker
                 }
             }
 
@@ -374,26 +359,31 @@ public struct OverviewView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(fgAccent)
                     .accessibilityHidden(true)
-                Text("\(metric.rawValue) History")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBgColor)
+                DotfilesSectionHeader("\(metric.rawValue) history", style: .group, theme: theme)
             }
 
             Text(activeMetricHeadlineValue(metric: metric, snap: snap))
-                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
-                .monospacedDigit()
+                .font(DotfilesTypography.sectionTitle.monospacedDigit())
                 .foregroundStyle(fgAccent)
 
             if let hist = store.selectedHistorySample {
                 Text("at \(Self.clockString(hist.timestamp))")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(DotfilesTypography.mono)
                     .foregroundStyle(theme.fgMutedColor)
             }
         }
     }
 
-    private func chartWindowPicker(strokeColor: Color, fgAccent: Color) -> some View {
-        HStack(spacing: 8) {
+    private var chartWindowPicker: some View {
+        let options = TelemetryTimeWindow.allCases.map { window in
+            DotfilesSegmentedOption(
+                value: window,
+                title: window.label,
+                accessibilityLabel: "\(window.label) history window"
+            )
+        }
+
+        return HStack(spacing: 8) {
             if store.isReviewingHistory {
                 Button("Live") {
                     store.returnToLive()
@@ -402,37 +392,12 @@ public struct OverviewView: View {
                 .help("Return to live telemetry")
             }
 
-            HStack(spacing: 2) {
-                ForEach(TelemetryTimeWindow.allCases) { window in
-                    let active = store.selectedTimeWindow == window
-                    Button {
-                        store.selectedTimeWindow = window
-                    } label: {
-                        Text(window.label)
-                            .font(.system(size: 11, weight: active ? .semibold : .regular, design: .monospaced))
-                            .foregroundStyle(active ? fgAccent : theme.fgMutedColor)
-                            .padding(.horizontal, 9)
-                            .frame(height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(active ? strokeColor.opacity(0.14) : Color.clear)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 5))
-                    .accessibilityLabel("\(window.label) history window")
-                    .accessibilityValue(active ? "Selected" : "Not selected")
-                }
-            }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(theme.bg1Color.opacity(0.7))
+            DotfilesSegmentedControl(
+                options: options,
+                selection: $store.selectedTimeWindow,
+                theme: theme
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(theme.subtleDividerColor, lineWidth: 1)
-            )
+            .frame(width: 162)
         }
     }
 
@@ -506,17 +471,15 @@ public struct OverviewView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("Top Processes")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBgColor)
+                DotfilesSectionHeader("Top processes", style: .group, theme: theme)
 
                 Text(rankLabel)
-                    .font(.system(size: 11))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
 
                 if let hist = historicalSample {
                     Text("· \(Self.clockString(hist.timestamp)) snapshot")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(DotfilesTypography.mono)
                         .foregroundStyle(theme.cpuCopperForegroundColor)
                 }
 
@@ -528,16 +491,16 @@ public struct OverviewView: View {
                 }
                 .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: true))
             }
-            .padding(.horizontal, CCDesign.pagePadding)
+            .padding(.horizontal, DotfilesDesignTokens.detailPagePadding)
             .padding(.bottom, 8)
 
             CCTableHeaderRow(theme: theme) {
                 Text("Process").frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-                Text("Recent").frame(width: 72, alignment: .center)
+                Text("Recent").frame(width: 60, alignment: .center)
                 Text("CPU").frame(width: 64, alignment: .trailing)
                 Text("Memory").frame(width: 78, alignment: .trailing)
                 Text("Bandwidth").frame(width: 84, alignment: .trailing)
-                Text("").frame(width: 68, alignment: .trailing)
+                Text("").frame(width: 64, alignment: .trailing)
             }
 
             if rows.isEmpty {
@@ -634,21 +597,20 @@ public struct OverviewView: View {
                 if let latest = issues.first {
                     Circle()
                         .fill(theme.chartStrokeColor(for: latest.level == .fault ? .red : .orange))
-                        .frame(width: 6, height: 6)
+                        .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
                         .accessibilityHidden(true)
                     Text("\(latest.processName): \(latest.message)")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(DotfilesTypography.mono)
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 } else {
-                    Circle()
-                        .fill(theme.chartStrokeColor(for: .green))
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                    Text("No recent faults or warnings in captured logs")
-                        .font(.system(size: 11))
-                        .foregroundStyle(theme.fgSubtleColor)
+                    DotfilesStatusIndicator(
+                        "No recent faults or warnings in captured logs",
+                        semantic: .green,
+                        textColor: theme.fgSubtleColor,
+                        theme: theme
+                    )
                 }
                 Spacer(minLength: 8)
                 Button("Live Logs →") {
@@ -708,18 +670,17 @@ public struct OverviewView: View {
     }
 }
 
-// MARK: - Selectable Resource Tile
+// MARK: - Selectable Resource Metric Cell
 
 private struct OverviewResourceTileView: View {
     let metric: OverviewResourceMetric
     let valueText: String
     let unitText: String
     let subtitle: String
-    let sparklineValues: [Double]
-    let sparklineMax: Double?
     let strokeColor: Color
     let fgAccentColor: Color
     let isSelected: Bool
+    let grouped: Bool
     let theme: DotfilesThemePalette
     let action: () -> Void
 
@@ -727,16 +688,18 @@ private struct OverviewResourceTileView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let cornerRadius: CGFloat = grouped ? 0 : DotfilesDesignTokens.cardRadius
+
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Image(systemName: metric.systemImage)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isSelected ? fgAccentColor : strokeColor)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isSelected ? fgAccentColor : theme.fgMutedColor)
                         .accessibilityHidden(true)
                     Text(metric.rawValue)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? theme.fgOnBg1Color : theme.fgMutedColor)
+                        .font(isSelected ? DotfilesTypography.secondary.weight(.semibold) : DotfilesTypography.secondary)
+                        .foregroundStyle(isSelected ? fgAccentColor : theme.fgMutedColor)
                     Spacer(minLength: 4)
                     if isSelected {
                         Circle()
@@ -746,63 +709,77 @@ private struct OverviewResourceTileView: View {
                     }
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(valueText)
-                        .font(.system(size: valueText == "Unavailable" ? 13 : 18, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(valueText == "Unavailable" ? theme.fgSubtleColor : theme.fgOnBg1Color)
+                        .font(
+                            valueText == "Unavailable"
+                                ? DotfilesTypography.bodyMedium
+                                : DotfilesTypography.statValue
+                        )
+                        .tracking(valueText == "Unavailable" ? 0 : -0.3)
+                        .foregroundStyle(valueText == "Unavailable" ? theme.fgSubtleColor : theme.fgOnSurfaceRaisedColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
 
                     if !unitText.isEmpty {
                         Text(unitText)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(DotfilesTypography.secondary.monospacedDigit())
                             .foregroundStyle(theme.fgMutedColor)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
                 }
 
-                MiniSparklineView(
-                    values: sparklineValues,
-                    fixedMax: sparklineMax,
-                    color: strokeColor,
-                    showAreaFill: true,
-                    theme: theme
-                )
-                .frame(height: 22)
-
                 Text(subtitle)
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(DotfilesTypography.secondary.monospacedDigit())
                     .foregroundStyle(theme.fgSubtleColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? theme.bg1Color
-                            : (hoverModel.isHovered ? theme.bg1Color.opacity(0.65) : theme.bg1Color.opacity(0.32))
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                    .strokeBorder(
-                        isSelected
-                            ? strokeColor.opacity(0.72)
-                            : (hoverModel.isHovered ? theme.cardBorderColor : theme.subtleDividerColor),
-                        lineWidth: isSelected ? 1.25 : 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous))
+            .background {
+                if grouped {
+                    Rectangle()
+                        .fill(
+                            isSelected
+                                ? strokeColor.opacity(theme.isDark ? 0.11 : 0.08)
+                                : (hoverModel.isHovered ? theme.cardRowHoverColor : Color.clear)
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(
+                            isSelected
+                                ? strokeColor.opacity(theme.isDark ? 0.11 : 0.08)
+                                : theme.surfaceRaisedColor
+                        )
+                }
+            }
+            .overlay(alignment: .top) {
+                if isSelected && grouped {
+                    Rectangle()
+                        .fill(strokeColor)
+                        .frame(height: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                if !grouped {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? strokeColor.opacity(0.65) : theme.cardBorderColor,
+                            lineWidth: isSelected ? 1.25 : 1
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: CCDesign.tileRadius))
+        .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: grouped ? 4 : cornerRadius))
         .accessibilityLabel("\(metric.rawValue), \(valueText) \(unitText), \(subtitle)")
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .animation(
             DotfilesMotion.animation(.easeOut(duration: DotfilesMotion.quickDuration), reduceMotion: reduceMotion),
             value: hoverModel.isHovered
@@ -870,11 +847,11 @@ private struct OverviewRankedProcessRow: View {
                     MiniSparklineView(
                         values: sparklineValues,
                         fixedMax: nil,
-                        color: isSelected ? theme.fgOnSelectionColor : sparkColor,
+                        color: isSelected ? theme.fgOnSelectionColor : sparkColor.opacity(0.82),
                         showAreaFill: false,
                         theme: theme
                     )
-                    .frame(width: 72, height: 16)
+                    .frame(width: 60, height: 14)
 
                     Text(String(format: "%.1f%%", proc.cpuPercent))
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
@@ -909,11 +886,11 @@ private struct OverviewRankedProcessRow: View {
 
             Button("Inspect", action: onInspect)
                 .buttonStyle(SuiteButtonStyle(.ghost, size: .compact, theme: theme, isActive: isSelected || hoverModel.isHovered))
-                .frame(width: 68, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
                 .accessibilityLabel(isHistorical ? "Inspect historical snapshot of \(proc.name)" : "Inspect \(proc.name)")
         }
         .padding(.horizontal, CCDesign.rowHorizontalPadding)
-        .frame(height: 34)
+        .frame(height: 32)
         .background(
             isSelected
                 ? theme.selectionBgColor.opacity(reduceTransparency ? 1.0 : 0.65)
@@ -1078,7 +1055,7 @@ private struct HistoricalProcessInspectorView: View {
 
                     // Captured Metrics
                     VStack(alignment: .leading, spacing: 6) {
-                        CCSectionLabel("CAPTURED AT \(clock)", theme: theme)
+                        CCSectionLabel("Captured at \(clock)", theme: theme)
                         snapshotMetaRow("PID / PPID", "\(record.pid) / \(record.ppid)")
                         snapshotMetaRow("User", record.user)
                         snapshotMetaRow("State", record.state)
@@ -1108,7 +1085,7 @@ private struct HistoricalProcessInspectorView: View {
 
                     // Captured Family Members in this snapshot
                     VStack(alignment: .leading, spacing: 6) {
-                        CCSectionLabel("FAMILY IN SNAPSHOT", theme: theme)
+                        CCSectionLabel("Family in snapshot", theme: theme)
                         if let parent = family.parent {
                             Button {
                                 onSelectSnapshotRecord(parent)

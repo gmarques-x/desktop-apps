@@ -67,6 +67,7 @@ public final class SettingsViewModel {
     public var keyboardLayoutName: String = KeyboardLayoutResolver.shared.currentLayoutName
     public var keyboardLayoutRevision: Int = KeyboardLayoutResolver.shared.currentRevision
     public var theme: DotfilesThemePalette = .everforestDark
+    public var activeThemeWallpaperURL: URL?
     public var redBullEnabled: Bool = false
     public var redBullTransitioning: Bool = false
     public var redBullSeamlessHelperInstalled: Bool = false
@@ -291,7 +292,7 @@ public final class SettingsViewModel {
     }
 }
 
-/// Native macOS Settings window built on the unified 40pt full-bleed `DotfilesTopBar` + themed card surface shell.
+/// Native macOS Settings window built on the unified 40pt toolbar + compact sidebar shell.
 public struct SettingsView: View {
     @Bindable var model: SettingsViewModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -304,49 +305,54 @@ public struct SettingsView: View {
     public var body: some View {
         let theme = model.theme
 
-        VStack(spacing: 0) {
-            DotfilesTopBar(theme: theme) {
-                HStack(spacing: 10) {
-                    Text("Core Settings")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBgDimColor)
+        HStack(spacing: 0) {
+            sidebarPane
+                .frame(width: DotfilesDesignTokens.sidebarCompactWidth)
+                .background(theme.bgDimColor)
 
-                    DotfilesStatusPill(
-                        model.engineStatus.shortLabel,
-                        semantic: model.engineStatus.semantic,
-                        systemImage: model.engineStatus.systemImage,
-                        theme: theme
-                    )
-                    .accessibilityLabel("Engine status: \(model.engineStatus.sidebarLabel)")
+            DotfilesDivider(theme: theme, axis: .vertical)
+
+            VStack(spacing: 0) {
+                DotfilesTopBar(theme: theme, leadingTrafficLightInset: 0, surface: .canvas) {
+                    HStack(spacing: 10) {
+                        Text(model.selectedTab.title)
+                            .font(DotfilesTypography.pageTitle)
+                            .tracking(-0.2)
+                            .foregroundStyle(theme.fgOnBgColor)
+
+                        if model.engineStatus != .active {
+                            DotfilesStatusIndicator(
+                                model.engineStatus.shortLabel,
+                                semantic: model.engineStatus.semantic,
+                                textColor: model.engineStatus.color(in: theme),
+                                theme: theme
+                            )
+                            .accessibilityLabel("Engine status: \(model.engineStatus.sidebarLabel)")
+                        }
+                    }
+                    .padding(.leading, DotfilesDesignTokens.detailPagePadding)
+                } trailing: {
+                    Button {
+                        model.onOpenThemes?()
+                    } label: {
+                        Label("Themes…", systemImage: "paintpalette")
+                    }
+                    .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
+                    .accessibilityLabel("Open Themes")
+                    .help("Open Themes manager")
                 }
-            } trailing: {
-                Button {
-                    model.onOpenThemes?()
-                } label: {
-                    Label("Themes…", systemImage: "paintpalette")
-                }
-                .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
-                .accessibilityLabel("Open Themes")
-                .help("Open Themes manager")
-            }
-
-            HStack(spacing: 0) {
-                sidebarPane
-                    .frame(width: 204)
-                    .background(theme.bgDimColor)
-
-                DotfilesDivider(theme: theme, axis: .vertical)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: DotfilesDesignTokens.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: DotfilesDesignTokens.detailSectionSpacing) {
                         detailContent
                     }
-                    .padding(DotfilesDesignTokens.pagePadding)
+                    .padding(DotfilesDesignTokens.detailPagePadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.bgColor)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.dotfilesTheme, theme)
@@ -375,60 +381,88 @@ public struct SettingsView: View {
 
     private var sidebarPane: some View {
         let theme = model.theme
+        let moduleTabs: [SettingsTab] = [.hyperkey, .windows, .launcher, .switcher]
+
         return VStack(spacing: 0) {
+            DotfilesWindowDragArea()
+                .frame(height: DotfilesDesignTokens.toolbarHeight)
+
+            DotfilesSidebarBrandHeader(
+                title: "Core Settings",
+                systemImage: "square.stack.3d.up",
+                theme: theme
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+
             ScrollView {
-                VStack(spacing: 3) {
-                    ForEach(SettingsTab.allCases) { tab in
-                        SettingsSidebarRow(
-                            tab: tab,
-                            iconName: sidebarIconName(for: tab),
-                            isSelected: model.selectedTab == tab,
-                            theme: theme,
-                            badge: { sidebarBadge(for: tab) },
-                            action: { model.selectedTab = tab }
-                        )
+                VStack(alignment: .leading, spacing: 2) {
+                    sidebarRow(for: .general)
+
+                    DotfilesSectionHeader("Modules", style: .sidebar, theme: theme)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
+                        .padding(.bottom, 3)
+
+                    ForEach(moduleTabs) { tab in
+                        sidebarRow(for: tab)
                     }
+
+                    DotfilesSectionHeader("System", style: .sidebar, theme: theme)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
+                        .padding(.bottom, 3)
+
+                    sidebarRow(for: .permissions)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 12)
+                .padding(.bottom, 10)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
 
             sidebarFooter
         }
     }
 
+    private func sidebarRow(for tab: SettingsTab) -> some View {
+        SettingsSidebarRow(
+            tab: tab,
+            iconName: sidebarIconName(for: tab),
+            isSelected: model.selectedTab == tab,
+            theme: model.theme,
+            badge: { sidebarBadge(for: tab) },
+            action: { model.selectedTab = tab }
+        )
+    }
+
     private var sidebarFooter: some View {
         let theme = model.theme
-        let statusColor = model.engineStatus.color(in: theme)
+        let isNormalActive = model.engineStatus == .active
 
-        return VStack(spacing: 0) {
-            DotfilesDivider(theme: theme)
+        return VStack(alignment: .leading, spacing: 2) {
+            DotfilesStatusIndicator(
+                model.engineStatus.sidebarLabel,
+                semantic: model.engineStatus.semantic,
+                textColor: isNormalActive ? theme.fgOnBgDimColor : model.engineStatus.color(in: theme),
+                theme: theme
+            )
 
-            HStack(spacing: 8) {
-                Image(systemName: model.engineStatus.systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(statusColor)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.engineStatus.sidebarLabel)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.fgOnBgDimColor)
-                    Text(sidebarFooterSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(theme.fgMutedColor)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
+            if !isNormalActive {
+                Text(sidebarFooterSubtitle)
+                    .font(DotfilesTypography.secondary)
+                    .foregroundStyle(theme.fgMutedColor)
+                    .padding(.leading, 14)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(theme.bgDimColor)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Core, \(model.engineStatus.sidebarLabel), \(sidebarFooterSubtitle)")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Core, \(model.engineStatus.sidebarLabel), \(sidebarFooterSubtitle)")
     }
 
     private var sidebarFooterSubtitle: String {
@@ -493,15 +527,9 @@ public struct SettingsView: View {
             } else if !model.permissions.screenRecordingGranted {
                 Circle()
                     .fill(theme.statusForegroundColor(for: .orange))
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6.5, height: 6.5)
                     .help("Optional Screen Recording permission not granted")
                     .accessibilityLabel("Screen Recording permission not granted")
-            } else {
-                Circle()
-                    .fill(theme.statusForegroundColor(for: .green))
-                    .frame(width: 7, height: 7)
-                    .help("All permissions granted")
-                    .accessibilityLabel("All permissions granted")
             }
         }
     }
@@ -516,23 +544,17 @@ public struct SettingsView: View {
                 .help("Shortcut conflict detected")
                 .accessibilityLabel("Shortcut conflict detected")
         } else if !enabled {
-            Circle()
-                .fill(theme.fgSubtleColor.opacity(0.6))
-                .frame(width: 7, height: 7)
+            Text("Off")
+                .font(DotfilesTypography.secondary)
+                .foregroundStyle(theme.fgSubtleColor)
                 .help("Disabled")
                 .accessibilityLabel("Module disabled")
         } else if !model.permissions.canRunEventTap {
             Circle()
                 .fill(theme.statusForegroundColor(for: .orange))
-                .frame(width: 7, height: 7)
+                .frame(width: 6.5, height: 6.5)
                 .help("Paused until permissions are granted")
                 .accessibilityLabel("Module paused")
-        } else {
-            Circle()
-                .fill(theme.statusForegroundColor(for: .green))
-                .frame(width: 7, height: 7)
-                .help("Active")
-                .accessibilityLabel("Module active")
         }
     }
 
@@ -563,12 +585,17 @@ public struct SettingsView: View {
         _ title: String? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title {
-                DotfilesSectionHeader(title, theme: model.theme)
-                    .padding(.horizontal, 2)
+        if let title {
+            DotfilesGroupedSection(
+                title,
+                theme: model.theme,
+                contentHorizontalPadding: DotfilesDesignTokens.rowHorizontalPadding,
+                contentVerticalPadding: 4
+            ) {
+                content()
             }
-            DotfilesCardSurface(theme: model.theme, padding: 14) {
+        } else {
+            DotfilesCardSurface(theme: model.theme, padding: DotfilesDesignTokens.rowHorizontalPadding) {
                 VStack(alignment: .leading, spacing: 10) {
                     content()
                 }
@@ -584,14 +611,49 @@ public struct SettingsView: View {
     func toggleRow(
         _ title: String,
         subtitle: String? = nil,
+        systemImage: String? = nil,
+        showsTopDivider: Bool = false,
         isOn: Binding<Bool>
     ) -> some View {
-        SettingsToggleRow(
-            title: title,
+        DotfilesSettingRow(
+            title,
             subtitle: subtitle,
-            isOn: isOn,
+            systemImage: systemImage,
+            showsTopDivider: showsTopDivider,
             theme: model.theme
-        )
+        ) {
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityLabel(title)
+                .accessibilityHint(subtitle ?? "")
+        }
+    }
+
+    func toggleRow<LeadingAccessory: View>(
+        _ title: String,
+        subtitle: String? = nil,
+        systemImage: String? = nil,
+        showsTopDivider: Bool = false,
+        isOn: Binding<Bool>,
+        @ViewBuilder leadingAccessory: () -> LeadingAccessory
+    ) -> some View {
+        DotfilesSettingRow(
+            title,
+            subtitle: subtitle,
+            systemImage: systemImage,
+            showsTopDivider: showsTopDivider,
+            theme: model.theme
+        ) {
+            HStack(spacing: 10) {
+                leadingAccessory()
+                Toggle("", isOn: isOn)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityLabel(title)
+                    .accessibilityHint(subtitle ?? "")
+            }
+        }
     }
 
     @ViewBuilder
@@ -685,40 +747,6 @@ public struct SettingsView: View {
             return "~" + path.dropFirst(homePath.count)
         }
         return path
-    }
-}
-
-private struct SettingsToggleRow: View {
-    let title: String
-    let subtitle: String?
-    @Binding var isOn: Bool
-    let theme: DotfilesThemePalette
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundStyle(theme.fgOnBg1Color)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(theme.fgMutedColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .opacity(isEnabled ? 1.0 : 0.5)
-
-            Spacer(minLength: 12)
-
-            Toggle("", isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .accessibilityLabel(title)
-                .accessibilityHint(subtitle ?? "")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -42,7 +42,7 @@ public struct PathBarView: View {
                     accessibilityLabel: "Back",
                     size: .inline,
                     iconSize: isCompactQuad ? 9.5 : 10.5,
-                    surface: .bg1,
+                    surface: .bg,
                     theme: theme
                 ) {
                     store.focusFilesPane(id: pane.id)
@@ -56,7 +56,7 @@ public struct PathBarView: View {
                     accessibilityLabel: "Forward",
                     size: .inline,
                     iconSize: isCompactQuad ? 9.5 : 10.5,
-                    surface: .bg1,
+                    surface: .bg,
                     theme: theme
                 ) {
                     store.focusFilesPane(id: pane.id)
@@ -195,13 +195,14 @@ public struct PathBarView: View {
             .frame(height: barHeight)
             .background(
                 isFocused
-                    ? (reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.72))
-                    : (reduceTransparency ? theme.bgDimColor : theme.bg1Color.opacity(0.38))
+                    ? theme.bgColor
+                    : (reduceTransparency ? theme.bgDimColor : theme.bgDimColor.opacity(0.55))
             )
             .overlay(alignment: .bottom) {
                 Rectangle()
-                    .fill(isFocused ? theme.accentColor.opacity(0.32) : theme.subtleDividerColor)
+                    .fill(isFocused ? theme.accentColor.opacity(0.28) : theme.subtleDividerColor)
                     .frame(height: 1)
+                    .allowsHitTesting(false)
             }
 
             if let pathErrorMessage = pane.pathErrorMessage {
@@ -270,10 +271,10 @@ public struct PathBarView: View {
                         .foregroundStyle(isActive && isFocused ? theme.accentForegroundColor : theme.fgMutedColor)
                 }
                 Text(title)
-                    .font(.system(size: isCompactQuad ? 11 : 11.5, weight: isActive ? .semibold : .regular))
+                    .font(.system(size: isCompactQuad ? 11 : 11.5, weight: isActive ? .semibold : .medium))
                     .foregroundStyle(
                         isActive
-                            ? (isFocused ? theme.fgOnBg1Color : theme.fgOnBgDimColor)
+                            ? (isFocused ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                             : theme.fgMutedColor
                     )
                     .lineLimit(1)
@@ -282,12 +283,13 @@ public struct PathBarView: View {
             .padding(.horizontal, isActive ? 6 : 4)
             .padding(.vertical, 2)
             .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isDropTarget ? theme.accentColor.opacity(0.26) : (isActive && isFocused ? theme.accentColor.opacity(0.14) : Color.clear))
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isDropTarget ? theme.accentColor.opacity(0.24) : (isActive && isFocused ? theme.sidebarSelectionBgColor : Color.clear))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(isDropTarget ? theme.accentColor : Color.clear, lineWidth: 1.5)
+                    .allowsHitTesting(false)
             )
             .contentShape(Rectangle())
         }

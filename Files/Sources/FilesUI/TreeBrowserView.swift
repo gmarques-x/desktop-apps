@@ -187,6 +187,7 @@ public struct TreeBrowserView: View {
         .overlay(
             Rectangle()
                 .strokeBorder(pane.isDropTargetedOnPaneBackground ? theme.accentColor : Color.clear, lineWidth: 1.5)
+                .allowsHitTesting(false)
         )
         .contentShape(Rectangle())
         .onDrop(
@@ -395,7 +396,7 @@ public struct TreeBrowserView: View {
                     sortHeaderButton(key: sortKey, label: col.id.label, alignment: alignment)
                 } else {
                     Text(col.id.label)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(isCompactQuad ? .system(size: 10.5, weight: .medium) : DotfilesTypography.tableHeader)
                         .foregroundStyle(theme.fgMutedColor)
                         .padding(.horizontal, 4)
                 }
@@ -440,6 +441,7 @@ public struct TreeBrowserView: View {
                 Rectangle()
                     .fill(theme.accentColor)
                     .frame(width: 2)
+                    .allowsHitTesting(false)
             }
         }
         .onDrop(
@@ -470,7 +472,7 @@ public struct TreeBrowserView: View {
         } label: {
             HStack(spacing: 3) {
                 Text(label)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(isCompactQuad ? .system(size: 10.5, weight: .medium) : DotfilesTypography.tableHeader)
                     .foregroundStyle(pane.sortKey == key ? theme.fgOnBgColor : theme.fgMutedColor)
                 if pane.sortKey == key {
                     Image(systemName: pane.sortAscending ? "chevron.up" : "chevron.down")
@@ -631,7 +633,7 @@ public struct TreeBrowserView: View {
         .padding(.horizontal, isCompactQuad ? 6 : 8)
         .frame(height: rowHeight)
         .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(
                     isDropFolder
                         ? theme.accentColor.opacity(0.24)
@@ -642,9 +644,10 @@ public struct TreeBrowserView: View {
                 .padding(.horizontal, 4)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(isDropFolder ? theme.accentColor : Color.clear, lineWidth: 1.5)
                 .padding(.horizontal, 4)
+                .allowsHitTesting(false)
         )
         .background(
             TreeRowFrameAnchor(
@@ -720,7 +723,7 @@ public struct TreeBrowserView: View {
                                 Color.clear
                                 if level < row.ancestorHasMoreSiblings.count && row.ancestorHasMoreSiblings[level] {
                                     Rectangle()
-                                        .fill(theme.bg3Color.opacity(0.45))
+                                        .fill(theme.subtleDividerColor)
                                         .frame(width: 1)
                                         .offset(x: 0.5)
                                 }

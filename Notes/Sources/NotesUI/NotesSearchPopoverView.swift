@@ -145,14 +145,15 @@ internal struct NotesHeaderSearchField: View {
         .frame(height: 26)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
-                .fill(theme.bg1Color)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                 .strokeBorder(
-                    focusModel.isFocused ? theme.accentColor : theme.cardBorderColor,
+                    focusModel.isFocused ? theme.focusRingColor : theme.cardBorderColor,
                     lineWidth: focusModel.isFocused ? DotfilesDesignTokens.focusRingWidth : 1
                 )
+                .allowsHitTesting(false)
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search notes and commands")
@@ -260,7 +261,7 @@ public struct NotesSearchPopoverView: View {
         let allItems = currentSections.flatMap(\.items)
         let activeIndex = allItems.isEmpty ? 0 : min(max(rawSelectedIndex, 0), allItems.count - 1)
         let activeItemID: String? = allItems.indices.contains(activeIndex) ? allItems[activeIndex].id : nil
-        let cornerRadius: CGFloat = presentation == .dropdown ? 12 : 14
+        let cornerRadius: CGFloat = DotfilesDesignTokens.sheetRadius
 
         return VStack(spacing: 0) {
             // Search header (modal fallback only; inline header mode uses NotesHeaderSearchField in top bar)
@@ -358,9 +359,7 @@ public struct NotesSearchPopoverView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(currentSections) { section in
-                                Text(section.title)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(theme.fgMutedColor)
+                                DotfilesSectionHeader(section.title, style: .sidebar, theme: theme)
                                     .padding(.horizontal, 10)
                                     .padding(.top, section.id == currentSections.first?.id ? 6 : 10)
                                     .padding(.bottom, 3)
@@ -419,11 +418,12 @@ public struct NotesSearchPopoverView: View {
         .frame(width: modalWidth)
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(theme.bg1Color.opacity(reduceTransparency ? 1.0 : 0.98))
+                .fill(theme.surfaceRaisedColor.opacity(reduceTransparency ? 1.0 : 0.98))
         )
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.45, lightOpacity: 0.18), radius: 28, y: 12)
@@ -488,12 +488,10 @@ public struct NotesSearchPopoverView: View {
     // MARK: - Helpers
 
     private func legendItem(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Text(key)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(theme.fgMutedColor)
+        HStack(spacing: 5) {
+            DotfilesKeycap(key, theme: theme)
             Text(label)
-                .font(.system(size: 10.5))
+                .font(DotfilesTypography.secondary)
                 .foregroundStyle(theme.fgSubtleColor)
         }
     }

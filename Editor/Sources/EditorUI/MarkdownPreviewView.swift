@@ -137,6 +137,7 @@ public struct EditorMarkdownPreviewPaneView: View {
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .onAppear {
             viewModel.update(markdown: tab.text)
@@ -248,28 +249,29 @@ public struct EditorMarkdownPreviewPaneView: View {
     private var previewStatusBar: some View {
         let words = viewModel.wordCount
         let readMinutes = max(1, Int(ceil(Double(words) / 220.0)))
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             Text("Markdown Preview")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(DotfilesTypography.statusBar.weight(.medium))
                 .foregroundStyle(theme.fgMutedColor)
 
             Spacer()
 
             if words > 0 {
                 Text("\(words) \(words == 1 ? "word" : "words") · \(readMinutes) min read")
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(DotfilesTypography.statusBar.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
             } else {
                 Text("0 words")
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(DotfilesTypography.statusBar.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: DotfilesDesignTokens.paneStatusBarHeight)
-        .background(reduceTransparency ? theme.bgDimColor : theme.bgDimColor.opacity(0.82))
+        .background(theme.bgColor)
         .overlay(alignment: .top) {
-            DotfilesDivider(theme: theme, subtle: true)
+            DotfilesDivider(theme: theme)
+                .allowsHitTesting(false)
         }
     }
 

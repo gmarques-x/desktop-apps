@@ -860,12 +860,7 @@ public struct NotesKeycapView: View {
     }
 
     public var body: some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(theme.fgSubtleColor)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .fixedSize()
+        DotfilesKeycap(text, theme: theme)
             .accessibilityHidden(true)
     }
 }

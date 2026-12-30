@@ -22,6 +22,11 @@ public enum DotfilesMotion {
         reduceMotion ? nil : anim
     }
 
+    /// Returns `1.0` when Reduce Transparency is enabled, otherwise `normal`.
+    public static func surfaceOpacity(_ normal: Double, reduceTransparency: Bool) -> Double {
+        reduceTransparency ? 1.0 : normal
+    }
+
     public static func withReducedMotion(
         _ reduceMotion: Bool,
         animation: Animation = .easeOut(duration: standardDuration),

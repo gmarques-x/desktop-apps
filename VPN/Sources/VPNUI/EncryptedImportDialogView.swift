@@ -69,10 +69,10 @@ public struct EncryptedImportDialogView: View {
                 if showsHeader {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Decrypt WireGuard Profile")
-                            .font(.title3.weight(.semibold))
+                            .font(DotfilesTypography.pageTitle)
                             .foregroundStyle(theme.fgOnBgColor)
                         Text("Enter the OpenSSL passphrase to import this encrypted configuration.")
-                            .font(.caption)
+                            .font(DotfilesTypography.secondary)
                             .foregroundStyle(theme.fgMutedColor)
                     }
                 }
@@ -146,12 +146,12 @@ public struct EncryptedImportDialogView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fileURL.lastPathComponent)
-                        .font(.headline)
-                        .foregroundStyle(theme.fgOnBg1Color)
+                        .font(DotfilesTypography.bodyMedium)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                         .lineLimit(1)
 
                     Text(VPNPaths.prettyPath(fileURL))
-                        .font(.caption)
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -161,7 +161,7 @@ public struct EncryptedImportDialogView: View {
 
                 DotfilesStatusPill(
                     "OpenSSL",
-                    semantic: .aqua,
+                    semantic: .neutral,
                     systemImage: "key.fill",
                     theme: theme
                 )

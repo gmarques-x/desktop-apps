@@ -263,6 +263,95 @@ struct DotfilesUITests {
             #expect(palette.nsOnDangerColor.usingColorSpace(.sRGB) != nil)
             #expect(palette.nsGutterColor.usingColorSpace(.sRGB) != nil)
             #expect(palette.nsSelectionBgColor.usingColorSpace(.sRGB) != nil)
+            #expect(palette.nsSurfaceRaisedColor.usingColorSpace(.sRGB) != nil)
+            #expect(palette.nsFgOnSurfaceRaisedColor.usingColorSpace(.sRGB) != nil)
+            #expect(palette.nsFocusRingColor.usingColorSpace(.sRGB) != nil)
+            #expect(palette.nsDividerColor.usingColorSpace(.sRGB) != nil)
+            #expect(palette.nsCardBorderColor.usingColorSpace(.sRGB) != nil)
+            #expect(palette.nsStrongBorderColor.usingColorSpace(.sRGB) != nil)
+        }
+    }
+
+    @Test("All 14 palettes provide restrained raised surfaces, WCAG 1.4.11 focus rings, and quiet structural contrast")
+    func allPalettesMeetRaisedSurfaceAndFocusRingContrast() throws {
+        let palettesURL = try Self.locatePalettesJSON()
+        let data = try Data(contentsOf: palettesURL)
+        let decoded = try JSONDecoder().decode(RawPalettesFile.self, from: data)
+        #expect(decoded.themes.count == 14)
+
+        for palette in decoded.themes.map({ $0.toPalette() }) {
+            let raised = palette.surfaceRaisedSRGB
+            let surfaces: [(String, SRGBColor)] = [
+                ("bg", palette.bgSRGB),
+                ("bg1", palette.bg1SRGB),
+                ("bgDim", palette.bgDimSRGB),
+                ("surfaceRaised", raised),
+            ]
+
+            // Raised card surface lifts above canvas in both light and dark modes
+            #expect(
+                raised.relativeLuminance > palette.bgSRGB.relativeLuminance,
+                "\(palette.id) surfaceRaised should lift cleanly above bg"
+            )
+
+            // Primary, muted, subtle, and accent text all meet >= 4.5:1 on surfaceRaised
+            #expect(
+                palette.fgOnSurfaceRaisedSRGB.contrastRatio(against: raised) >= 4.5,
+                "\(palette.id) fgOnSurfaceRaised failed contrast on surfaceRaised"
+            )
+            #expect(
+                palette.fgOnBg1SRGB.contrastRatio(against: raised) >= 4.5,
+                "\(palette.id) fgOnBg1 failed contrast on surfaceRaised"
+            )
+            #expect(
+                palette.fgMutedSRGB.contrastRatio(against: raised) >= 4.5,
+                "\(palette.id) fgMuted failed contrast on surfaceRaised"
+            )
+            #expect(
+                palette.fgSubtleSRGB.contrastRatio(against: raised) >= 4.5,
+                "\(palette.id) fgSubtle failed contrast on surfaceRaised"
+            )
+            #expect(
+                palette.accentForegroundSRGB.contrastRatio(against: raised) >= 4.5,
+                "\(palette.id) accentForeground failed contrast on surfaceRaised"
+            )
+
+            // WCAG 2.1 SC 1.4.11 non-text focus ring contrast (>= 3.0:1) across all surfaces
+            for (name, surface) in surfaces {
+                #expect(
+                    palette.focusRingSRGB.contrastRatio(against: surface) >= 3.0,
+                    "\(palette.id) focusRing failed 3.0:1 non-text contrast on \(name)"
+                )
+            }
+
+            // Quiet status pills (0.12 wash and neutral 0.07 wash) meet >= 4.5:1 on surfaceRaised and other bases
+            for semantic in DotfilesSemanticColor.allCases {
+                let stFG = palette.statusForegroundSRGB(for: semantic)
+                let base = palette.semanticSRGB(for: semantic)
+                for (name, surface) in surfaces {
+                    let wash12 = base.composited(over: surface, alpha: 0.12)
+                    #expect(
+                        stFG.contrastRatio(against: wash12) >= 4.5,
+                        "\(palette.id) statusForeground(.\(semantic.rawValue)) failed on 0.12 wash over \(name)"
+                    )
+                    if semantic == .neutral {
+                        let neutralWash = palette.fgSRGB.composited(over: surface, alpha: 0.07)
+                        #expect(
+                            stFG.contrastRatio(against: neutralWash) >= 4.5,
+                            "\(palette.id) neutral statusForeground failed on quiet neutral pill over \(name)"
+                        )
+                    }
+                }
+                #expect(
+                    palette.chartStrokeSRGB(for: semantic).contrastRatio(against: raised) >= 3.0,
+                    "\(palette.id) chartStroke(.\(semantic.rawValue)) failed on surfaceRaised"
+                )
+            }
+
+            // Quiet borders stay restrained relative to primary foreground
+            let dividerRatio = palette.dividerSRGB.contrastRatio(against: palette.bgSRGB)
+            let strongRatio = palette.strongBorderSRGB.contrastRatio(against: palette.bgSRGB)
+            #expect(dividerRatio > 1.0 && strongRatio >= dividerRatio)
         }
     }
 
@@ -374,19 +463,46 @@ struct DotfilesUITests {
         #expect(DotfilesDesignTokens.paneTabBarHeight == 30)
         #expect(DotfilesDesignTokens.tableHeaderHeight == 28)
         #expect(DotfilesDesignTokens.paneStatusBarHeight == 24)
+        #expect(DotfilesDesignTokens.cardRadius == 11)
         #expect(DotfilesDesignTokens.paneRadius == 8)
+        #expect(DotfilesDesignTokens.tileRadius == 7)
+        #expect(DotfilesDesignTokens.controlRadius == 7)
+        #expect(DotfilesDesignTokens.sheetRadius == 13)
+        #expect(DotfilesDesignTokens.segmentedRadius == 8)
+        #expect(DotfilesDesignTokens.segmentedItemRadius == 5)
+        #expect(DotfilesDesignTokens.keycapRadius == 5)
+        #expect(DotfilesDesignTokens.sidebarCompactWidth == 204)
+        #expect(DotfilesDesignTokens.sidebarRowMinHeight == 30)
+        #expect(DotfilesDesignTokens.settingsRowMinHeight == 40)
+        #expect(DotfilesDesignTokens.statusDotSize == 7)
         #expect(DotfilesDesignTokens.toolbarIconHitSize == CGSize(width: 28, height: 28))
         #expect(DotfilesDesignTokens.inlineIconHitSize == CGSize(width: 24, height: 24))
         #expect(DotfilesDesignTokens.focusRingWidth == 2)
 
         #expect(DotfilesMotion.animation(.easeOut, reduceMotion: true) == nil)
         #expect(DotfilesMotion.animation(.easeOut, reduceMotion: false) != nil)
+        #expect(DotfilesMotion.surfaceOpacity(0.85, reduceTransparency: true) == 1.0)
+        #expect(DotfilesMotion.surfaceOpacity(0.85, reduceTransparency: false) == 0.85)
 
         var executed = false
         DotfilesMotion.withReducedMotion(true) {
             executed = true
         }
         #expect(executed)
+    }
+
+    @Test("DotfilesSectionHeader preserves sentence-case titles across sidebar and group styles")
+    @MainActor
+    func sectionHeaderPreservesSentenceCase() {
+        let palette = DotfilesThemePalette.everforestDark
+        let sidebarHeader = DotfilesSectionHeader("Startup & sleep", theme: palette)
+        #expect(sidebarHeader.style == .sidebar)
+        #expect(sidebarHeader.displayTitle == "Startup & sleep")
+        #expect(sidebarHeader.displayTitle != sidebarHeader.displayTitle.uppercased())
+
+        let groupHeader = DotfilesSectionHeader("Top processes", style: .group, theme: palette)
+        #expect(groupHeader.style == .group)
+        #expect(groupHeader.displayTitle == "Top processes")
     }
 
     @Test("Shared UI primitives instantiate cleanly")
@@ -450,6 +566,116 @@ struct DotfilesUITests {
         hosting.frame = NSRect(x: 0, y: 0, width: 720, height: 300)
         hosting.layoutSubtreeIfNeeded()
         #expect(hosting.fittingSize.height > 0)
+    }
+
+    @Test("Stage 1 reusable primitives instantiate and lay out cleanly in dark and light palettes")
+    @MainActor
+    func stageOneReusablePrimitivesInstantiate() {
+        let lightPalette = DotfilesThemePalette(
+            id: "everforest-light",
+            name: "Everforest Light",
+            mode: "light",
+            accent: "green",
+            accentHex: "#8da101",
+            bgDim: "#efebd4",
+            bg: "#fdf6e3",
+            bg1: "#f4f0d9",
+            bg2: "#e6e2cc",
+            bg3: "#bdc3af",
+            fg: "#5c6a72",
+            grey: "#a6b0a0",
+            grey2: "#939f91",
+            red: "#f85552",
+            orange: "#f57d26",
+            yellow: "#dfa000",
+            green: "#8da101",
+            aqua: "#35a77c",
+            blue: "#3a94c5",
+            purple: "#df69ba",
+            selectionBg: "#eaedc8"
+        )
+
+        let segOptions: [DotfilesSegmentedOption<String>] = [
+            DotfilesSegmentedOption(value: "1m", title: "1 min"),
+            DotfilesSegmentedOption(value: "5m", title: "5 min"),
+            DotfilesSegmentedOption(value: "15m", title: "15 min"),
+        ]
+
+        for palette in [DotfilesThemePalette.everforestDark, lightPalette] {
+            let composed = VStack(spacing: 0) {
+                DotfilesTopBar(theme: palette, surface: .canvas) {
+                    Text("General")
+                        .font(DotfilesTypography.pageTitle)
+                } trailing: {
+                    DotfilesSegmentedControl(
+                        options: segOptions,
+                        selection: .constant("1m"),
+                        theme: palette
+                    )
+                    .frame(width: 190)
+                }
+
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        DotfilesSidebarBrandHeader(title: "Core Settings", systemImage: "square.stack.3d.up", theme: palette)
+                        DotfilesSectionHeader("Modules", style: .sidebar, theme: palette)
+                        DotfilesSidebarRow(title: "General", systemImage: "gearshape", isSelected: true, theme: palette) {}
+                        Spacer()
+                        DotfilesStatusIndicator("Engine active", semantic: .green, theme: palette)
+                    }
+                    .padding(10)
+                    .frame(width: DotfilesDesignTokens.sidebarCompactWidth)
+                    .background(palette.bgDimColor)
+
+                    DotfilesDivider(theme: palette, axis: .vertical)
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        DotfilesGroupedSection("Startup & sleep", theme: palette) {
+                            DotfilesSettingRow(
+                                "Launch at login",
+                                subtitle: "Start Core automatically when signing in.",
+                                systemImage: "power",
+                                theme: palette
+                            ) {
+                                DotfilesKeycap("⌃ ⌥ ⇧ ⌘", theme: palette)
+                            }
+                            DotfilesSettingRow(
+                                "Red Bull mode",
+                                systemImage: "cup.and.saucer",
+                                showsTopDivider: true,
+                                theme: palette
+                            ) {
+                                DotfilesStatusIndicator("Idle", semantic: .neutral, isMuted: true, theme: palette)
+                            }
+                        }
+
+                        DotfilesCardSurface(theme: palette) {
+                            HStack(spacing: 12) {
+                                DotfilesMetricColumn(label: "Received", value: "1.28 GB", theme: palette)
+                                DotfilesDivider(theme: palette, axis: .vertical)
+                                    .frame(height: 36)
+                                DotfilesMetricColumn(label: "Sent", value: "84 MB", subtitle: "WireGuard", theme: palette)
+                            }
+                        }
+                    }
+                    .padding(DotfilesDesignTokens.detailPagePadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.bgColor)
+                }
+
+                DotfilesBottomStatusBar(theme: palette) {
+                    Text("Developer › desktop-apps")
+                } trailing: {
+                    Text("10 items")
+                }
+            }
+            .environment(\.dotfilesTheme, palette)
+
+            let hosting = NSHostingView(rootView: composed)
+            hosting.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
+            hosting.layoutSubtreeIfNeeded()
+            #expect(hosting.fittingSize.height > 0)
+        }
     }
 
     @Test("DotfilesMainMenu builds complete App, Edit, and Window menus with expected shortcuts")

@@ -67,12 +67,13 @@ public struct NotesEmptyStateView: View {
             .padding(.bottom, 2)
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(theme.bg1Color)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
                     .frame(width: 56, height: 56)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
                             .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                            .allowsHitTesting(false)
                     )
                 Image(systemName: "doc.richtext")
                     .font(.system(size: 22, weight: .regular))
@@ -131,9 +132,7 @@ public struct NotesEmptyStateView: View {
 
     private var recentJumpList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Recently opened")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(theme.fgSubtleColor)
+            DotfilesSectionHeader("Recently opened", style: .sidebar, theme: theme)
                 .padding(.horizontal, 8)
 
             VStack(spacing: 2) {
@@ -153,8 +152,8 @@ public struct NotesEmptyStateView: View {
                                 .frame(width: 16)
 
                             Text(NotesQuickSearchSupport.displayTitle(entry.title))
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(theme.fgOnBgColor)
+                                .font(DotfilesTypography.bodyMedium)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
 
@@ -162,7 +161,7 @@ public struct NotesEmptyStateView: View {
 
                             if let loc {
                                 Text("\(loc.book.name) / \(loc.chapter.name)")
-                                    .font(.system(size: 11))
+                                    .font(DotfilesTypography.secondary)
                                     .foregroundStyle(theme.fgSubtleColor)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -176,7 +175,7 @@ public struct NotesEmptyStateView: View {
                         DotfilesPlainFocusButtonStyle(
                             theme: theme,
                             cornerRadius: DotfilesDesignTokens.tileRadius,
-                            hoverTint: theme.rowHoverColor
+                            hoverTint: theme.cardRowHoverColor
                         )
                     )
                 }
@@ -184,11 +183,12 @@ public struct NotesEmptyStateView: View {
             .padding(6)
             .background(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .fill(theme.bg1Color.opacity(0.65))
+                    .fill(theme.surfaceRaisedColor)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                    .strokeBorder(theme.cardBorderColor.opacity(0.75), lineWidth: 1)
+                    .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                    .allowsHitTesting(false)
             )
         }
         .frame(maxWidth: 420)

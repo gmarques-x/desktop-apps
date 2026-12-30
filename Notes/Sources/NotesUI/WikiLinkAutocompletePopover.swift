@@ -96,13 +96,10 @@ public struct WikiLinkAutocompletePopover: View {
                     .padding(.vertical, 10)
             } else {
                 HStack {
-                    Text("LINK PAGE")
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.55)
-                        .foregroundStyle(theme.fgSubtleColor)
+                    DotfilesSectionHeader("Link page", style: .sidebar, theme: theme)
                     Spacer()
                     Text("↑↓ · ↩")
-                        .font(.system(size: 10, weight: .medium).monospaced())
+                        .font(DotfilesTypography.mono)
                         .foregroundStyle(theme.fgSubtleColor)
                 }
                 .padding(.horizontal, 10)
@@ -126,13 +123,13 @@ public struct WikiLinkAutocompletePopover: View {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(NotesQuickSearchSupport.displayTitle(candidate.entry.title))
                                                 .font(.system(size: 12.5, weight: .semibold))
-                                                .foregroundStyle(isSelected ? theme.fgOnSelectionColor : theme.fgOnBg1Color)
+                                                .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnSurfaceRaisedColor)
                                                 .lineLimit(1)
                                             Text("\(candidate.bookName) / \(candidate.chapterName)")
-                                                .font(.system(size: 10.5))
+                                                .font(DotfilesTypography.secondary)
                                                 .foregroundStyle(
                                                     isSelected
-                                                        ? theme.fgOnSelectionColor.opacity(0.78)
+                                                        ? theme.sidebarSelectionFgColor.opacity(0.78)
                                                         : theme.fgMutedColor
                                                 )
                                                 .lineLimit(1)
@@ -151,7 +148,7 @@ public struct WikiLinkAutocompletePopover: View {
                                     .padding(.vertical, 5)
                                     .background(
                                         RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                            .fill(isSelected ? theme.selectionBgColor : .clear)
+                                            .fill(isSelected ? theme.sidebarSelectionBgColor : .clear)
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -181,12 +178,13 @@ public struct WikiLinkAutocompletePopover: View {
         }
         .frame(width: 310)
         .background(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius + 2, style: .continuous)
-                .fill(theme.bg1Color)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                .fill(theme.surfaceRaisedColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius + 2, style: .continuous)
-                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
         .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.36, lightOpacity: 0.16), radius: 18, y: 6)
         .accessibilityElement(children: .contain)

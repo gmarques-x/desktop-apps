@@ -88,8 +88,9 @@ public struct EditorPaneContainerView: View {
                     isDraggingSelf
                         ? theme.accentColor
                         : (showFocusRing ? theme.accentColor.opacity(0.65) : theme.cardBorderColor),
-                    lineWidth: isDraggingSelf ? 2 : (showFocusRing ? 1.25 : 1)
+                    lineWidth: isDraggingSelf ? 2 : (showFocusRing ? 1.5 : 1)
                 )
+                .allowsHitTesting(false)
         )
         .background(
             EditorPaneActivationOverlay(isEnabled: !isHiddenByZoom && !store.dragController.isDragging) {
@@ -268,8 +269,12 @@ public struct EditorPaneContainerView: View {
                         .foregroundStyle(isSelected ? (isActivePane ? theme.accentForegroundColor : theme.fgMutedColor) : theme.fgMutedColor)
 
                     Text(tab.title)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? theme.fgOnBgColor : theme.fgMutedColor)
+                        .font(isSelected ? DotfilesTypography.controlStrong : DotfilesTypography.control)
+                        .foregroundStyle(
+                            isSelected
+                                ? (isActivePane ? theme.fgOnBgColor : theme.fgOnBgDimColor)
+                                : theme.fgMutedColor
+                        )
                         .lineLimit(1)
                         .truncationMode(.middle)
 
@@ -308,12 +313,26 @@ public struct EditorPaneContainerView: View {
         .frame(maxWidth: 196)
         .background(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                .fill(isSelected ? theme.bgColor : (isHovered ? theme.sidebarHoverColor : Color.clear))
+                .fill(
+                    isSelected
+                        ? (isActivePane ? theme.bgColor : theme.surfaceRaisedColor)
+                        : (isHovered ? theme.sidebarHoverColor : Color.clear)
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
                 .strokeBorder(isSelected ? theme.cardBorderColor : Color.clear, lineWidth: 1)
+                .allowsHitTesting(false)
         )
+        .overlay(alignment: .top) {
+            if isSelected {
+                Capsule()
+                    .fill(isActivePane ? theme.accentColor : theme.fgSubtleColor.opacity(0.45))
+                    .frame(height: 2)
+                    .padding(.horizontal, 6)
+                    .allowsHitTesting(false)
+            }
+        }
         .onHover { h in
             if h { pane.hoveredTabID = tab.id } else if pane.hoveredTabID == tab.id { pane.hoveredTabID = nil }
         }
@@ -420,7 +439,7 @@ public struct EditorPaneContainerView: View {
 
                 if let path = tab.displayPath {
                     Text(path)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(DotfilesTypography.mono)
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -430,8 +449,8 @@ public struct EditorPaneContainerView: View {
                         let home = FileManager.default.homeDirectoryForCurrentUser.path
                         return p.hasPrefix(home + "/") ? "~" + String(p.dropFirst(home.count)) : p
                     } ?? "No folder selected"
-                    Text("Untitled • ⌘S saves in \(target)")
-                        .font(.system(size: 11))
+                    Text("Untitled · ⌘S saves in \(target)")
+                        .font(DotfilesTypography.secondary)
                         .foregroundStyle(theme.fgSubtleColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -442,9 +461,10 @@ public struct EditorPaneContainerView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: DotfilesDesignTokens.tableHeaderHeight)
-        .background(reduceTransparency ? theme.bg1Color : theme.bg1Color.opacity(0.55))
+        .background(theme.bgColor)
         .overlay(alignment: .bottom) {
             DotfilesDivider(theme: theme, subtle: true)
+                .allowsHitTesting(false)
         }
     }
 
@@ -468,13 +488,13 @@ public struct EditorPaneContainerView: View {
             statusColor = theme.statusForegroundColor(for: .green)
         }
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             Text("Ln \(tab.cursorLine), Col \(tab.cursorColumn)")
-                .font(.system(size: 10.5).monospacedDigit())
+                .font(DotfilesTypography.statusBar.monospacedDigit())
                 .foregroundStyle(theme.fgMutedColor)
 
             Text("\(tab.lineCount) lines")
-                .font(.system(size: 10.5).monospacedDigit())
+                .font(DotfilesTypography.statusBar.monospacedDigit())
                 .foregroundStyle(theme.fgMutedColor)
 
             Spacer()
@@ -493,22 +513,23 @@ public struct EditorPaneContainerView: View {
                 }
             } label: {
                 Text(tab.effectiveLanguage.displayName)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(theme.fgOnBgDimColor)
+                    .font(DotfilesTypography.statusBar.weight(.medium))
+                    .foregroundStyle(theme.fgOnBgColor)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityLabel("Syntax language: \(tab.effectiveLanguage.displayName)")
 
             Text(statusLabel)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(DotfilesTypography.statusBar.weight(.medium))
                 .foregroundStyle(statusColor)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: DotfilesDesignTokens.paneStatusBarHeight)
-        .background(reduceTransparency ? theme.bgDimColor : theme.bgDimColor.opacity(0.82))
+        .background(theme.bgColor)
         .overlay(alignment: .top) {
-            DotfilesDivider(theme: theme, subtle: true)
+            DotfilesDivider(theme: theme)
+                .allowsHitTesting(false)
         }
     }
 }

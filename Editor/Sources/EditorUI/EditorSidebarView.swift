@@ -92,12 +92,22 @@ public struct EditorSidebarView: View {
     private var sidebar: EditorSidebarModel { store.sidebar }
 
     public var body: some View {
+        let rootLabel = sidebar.rootURL.path == FileManager.default.homeDirectoryForCurrentUser.path
+            ? "~"
+            : sidebar.rootURL.lastPathComponent
+
         VStack(spacing: 0) {
-            // Sidebar header
+            DotfilesSidebarBrandHeader(
+                title: "Editor",
+                systemImage: "chevron.left.forwardslash.chevron.right",
+                theme: theme
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+
+            // Workspace folder header
             HStack(spacing: 6) {
-                let rootLabel = sidebar.rootURL.path == FileManager.default.homeDirectoryForCurrentUser.path
-                    ? "~"
-                    : sidebar.rootURL.lastPathComponent
                 DotfilesSectionHeader(rootLabel, theme: theme)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -116,10 +126,11 @@ public struct EditorSidebarView: View {
                     sidebar.toggleHiddenFiles()
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: DotfilesDesignTokens.paneTabBarHeight)
+            .padding(.horizontal, 12)
+            .frame(height: 26)
             .overlay(alignment: .bottom) {
                 DotfilesDivider(theme: theme, subtle: true)
+                    .allowsHitTesting(false)
             }
 
             if let errorMessage = sidebar.loadErrorMessage {
@@ -210,6 +221,25 @@ public struct EditorSidebarView: View {
                     )
                 }
             }
+
+            HStack(spacing: 7) {
+                Image(systemName: "folder")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.fgMutedColor)
+                    .accessibilityHidden(true)
+                Text(rootLabel)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.fgMutedColor)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .help(sidebar.rootURL.path)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Workspace folder: \(rootLabel)")
         }
         .frame(width: store.sidebarWidth)
         .background(theme.bgDimColor)
@@ -255,7 +285,7 @@ public struct EditorSidebarView: View {
                             Color.clear
                             if level < row.ancestorHasMoreSiblings.count && row.ancestorHasMoreSiblings[level] {
                                 Rectangle()
-                                    .fill(theme.bg3Color.opacity(0.35))
+                                    .fill(theme.subtleDividerColor)
                                     .frame(width: 1)
                             }
                         }
@@ -312,7 +342,7 @@ public struct EditorSidebarView: View {
                     .padding(.trailing, 4)
 
                 Text(node.name)
-                    .font(.system(size: 12, weight: isActiveFile || isSelectedFolder ? .semibold : .regular))
+                    .font(.system(size: 12.5, weight: isActiveFile || isSelectedFolder ? .semibold : .medium))
                     .foregroundStyle(
                         isActiveFile
                             ? theme.sidebarSelectionFgColor
@@ -355,7 +385,7 @@ public struct EditorSidebarView: View {
         .padding(.horizontal, 6)
         .frame(height: 22)
         .background(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(
                     isActiveFile
                         ? theme.sidebarSelectionBgColor

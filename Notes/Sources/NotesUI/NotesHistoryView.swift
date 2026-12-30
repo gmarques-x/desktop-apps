@@ -135,10 +135,10 @@ public struct NotesHistoryView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("History & Recovery")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(DotfilesTypography.pageTitle)
                     .foregroundStyle(theme.fgOnBgDimColor)
                 Text(headerSubtitle)
-                    .font(.system(size: 11.5))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
             }
@@ -149,24 +149,10 @@ public struct NotesHistoryView: View {
 
             Spacer()
 
-            Button {
+            Button("Done") {
                 closeSheet()
-            } label: {
-                Text("Done")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBg1Color)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                            .fill(theme.bg1Color)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                            .strokeBorder(theme.cardBorderColor, lineWidth: 1)
-                    )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SuiteButtonStyle(.secondary, size: .regular, theme: theme))
             .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Close History")
         }
@@ -192,7 +178,7 @@ public struct NotesHistoryView: View {
     }
 
     private var tabSwitcher: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             tabPill(
                 tab: .versions,
                 title: "Page Versions",
@@ -208,12 +194,13 @@ public struct NotesHistoryView: View {
         }
         .padding(3)
         .background(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
-                .fill(theme.bg1Color)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.segmentedRadius, style: .continuous)
+                .fill(theme.bgColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: DotfilesDesignTokens.paneRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.segmentedRadius, style: .continuous)
                 .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
     }
 
@@ -236,21 +223,34 @@ public struct NotesHistoryView: View {
                         .padding(.vertical, 1)
                         .background(
                             Capsule()
-                                .fill(isSelected ? theme.accentColor.opacity(0.22) : theme.bg2Color)
+                                .fill(isSelected ? theme.accentColor.opacity(0.18) : theme.fgColor.opacity(theme.isDark ? 0.08 : 0.07))
                         )
                         .foregroundStyle(isSelected ? theme.accentForegroundColor : theme.fgMutedColor)
                 }
             }
-            .foregroundStyle(isSelected ? theme.accentForegroundColor : theme.fgMutedColor)
+            .foregroundStyle(isSelected ? theme.fgOnSurfaceRaisedColor : theme.fgMutedColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                    .fill(isSelected ? theme.accentColor.opacity(0.16) : .clear)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.segmentedItemRadius, style: .continuous)
+                    .fill(isSelected ? theme.surfaceRaisedColor : .clear)
+            )
+            .shadow(
+                color: isSelected ? theme.adaptiveShadowColor(darkOpacity: 0.22, lightOpacity: 0.08) : .clear,
+                radius: 2,
+                x: 0,
+                y: 1
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            DotfilesPlainFocusButtonStyle(
+                theme: theme,
+                cornerRadius: DotfilesDesignTokens.segmentedItemRadius,
+                hoverTint: isSelected ? nil : theme.sidebarHoverColor
+            )
+        )
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Versions Tab
@@ -291,7 +291,7 @@ public struct NotesHistoryView: View {
     private var versionsSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                DotfilesSectionHeader("SAVED VERSIONS", theme: theme)
+                DotfilesSectionHeader("Saved versions", style: .sidebar, theme: theme)
                 Spacer()
             }
             .padding(.horizontal, 12)
@@ -353,7 +353,13 @@ public struct NotesHistoryView: View {
                             )
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(
+                            DotfilesPlainFocusButtonStyle(
+                                theme: theme,
+                                cornerRadius: DotfilesDesignTokens.controlRadius,
+                                hoverTint: isSelected ? nil : theme.sidebarHoverColor
+                            )
+                        )
                     }
                 }
                 .padding(8)
@@ -370,22 +376,22 @@ public struct NotesHistoryView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(Self.formatDetailedTimestamp(snapshot.createdAt))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(DotfilesTypography.sectionTitle)
                             .foregroundStyle(theme.fgOnBgColor)
                         if let reason = snapshot.reason, !reason.isEmpty {
                             Text(reason)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(DotfilesTypography.controlCompact)
                                 .foregroundStyle(theme.fgMutedColor)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(
                                     Capsule()
-                                        .fill(theme.bg1Color)
+                                        .fill(theme.fgColor.opacity(theme.isDark ? 0.07 : 0.06))
                                 )
                         }
                     }
                     Text(Self.contentMetricsSummary(snapshot.content))
-                        .font(.system(size: 11).monospacedDigit())
+                        .font(DotfilesTypography.secondary.monospacedDigit())
                         .foregroundStyle(theme.fgSubtleColor)
                 }
 
@@ -395,16 +401,8 @@ public struct NotesHistoryView: View {
                     pendingRestoreSnapshot = snapshot
                 } label: {
                     Label(matchesLive ? "Matches Current Page" : "Restore This Version…", systemImage: "arrow.uturn.backward")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                .fill(matchesLive ? theme.bg1Color : theme.accentColor)
-                        )
-                        .foregroundStyle(matchesLive ? theme.fgSubtleColor : theme.onAccentColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SuiteButtonStyle(matchesLive ? .secondary : .primary, size: .regular, theme: theme))
                 .disabled(matchesLive)
             }
             .padding(.horizontal, 18)
@@ -449,7 +447,7 @@ public struct NotesHistoryView: View {
     private var deletedSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                DotfilesSectionHeader("RECENTLY DELETED", theme: theme)
+                DotfilesSectionHeader("Recently deleted", style: .sidebar, theme: theme)
                 Spacer()
             }
             .padding(.horizontal, 12)
@@ -502,7 +500,13 @@ public struct NotesHistoryView: View {
                             )
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(
+                            DotfilesPlainFocusButtonStyle(
+                                theme: theme,
+                                cornerRadius: DotfilesDesignTokens.controlRadius,
+                                hoverTint: isSelected ? nil : theme.sidebarHoverColor
+                            )
+                        )
                     }
                 }
                 .padding(8)
@@ -517,21 +521,21 @@ public struct NotesHistoryView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(DotfilesTypography.pageTitle)
                         .foregroundStyle(theme.fgOnBgColor)
                         .lineLimit(1)
                     HStack(spacing: 6) {
                         Text("\(record.bookName) / \(record.chapterName)")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(DotfilesTypography.secondary.weight(.medium))
                             .foregroundStyle(theme.fgMutedColor)
                         Text("·")
                             .foregroundStyle(theme.fgSubtleColor)
                         Text("Deleted \(Self.formatDetailedTimestamp(record.deletedAt))")
-                            .font(.system(size: 11))
+                            .font(DotfilesTypography.secondary)
                             .foregroundStyle(theme.fgSubtleColor)
                         if !record.assets.isEmpty {
                             Text("· \(record.assets.count) asset\(record.assets.count == 1 ? "" : "s")")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(DotfilesTypography.secondary.weight(.medium))
                                 .foregroundStyle(theme.statusForegroundColor(for: .aqua))
                         }
                     }
@@ -540,20 +544,10 @@ public struct NotesHistoryView: View {
 
                 Spacer()
 
-                Button {
+                Button("Delete Permanently…", role: .destructive) {
                     pendingPermanentDeleteRecord = record
-                } label: {
-                    Text("Delete Permanently…")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(theme.dangerSubtleForegroundColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                .fill(theme.dangerSubtleFillColor(state: .idle))
-                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SuiteButtonStyle(.dangerSubtle, size: .regular, theme: theme))
 
                 Button {
                     if store.restoreDeletedPage(record) {
@@ -561,16 +555,8 @@ public struct NotesHistoryView: View {
                     }
                 } label: {
                     Label("Recover Page", systemImage: "arrow.uturn.backward.circle")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                                .fill(theme.accentColor)
-                        )
-                        .foregroundStyle(theme.onAccentColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SuiteButtonStyle(.primary, size: .regular, theme: theme))
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
@@ -601,17 +587,18 @@ public struct NotesHistoryView: View {
                 Text(content)
                     .font(.system(size: 13, design: .default))
                     .lineSpacing(4)
-                    .foregroundStyle(theme.fgOnBgColor)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(20)
                     .background(
                         RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                            .fill(theme.bg1Color.opacity(0.55))
+                            .fill(theme.surfaceRaisedColor)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous)
-                            .strokeBorder(theme.subtleDividerColor, lineWidth: 1)
+                            .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                            .allowsHitTesting(false)
                     )
                     .padding(16)
             }
@@ -623,22 +610,23 @@ public struct NotesHistoryView: View {
     private func emptyPaneState(icon: String, title: String, detail: String) -> some View {
         VStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(theme.bg1Color)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                    .fill(theme.surfaceRaisedColor)
                     .frame(width: 52, height: 52)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
                             .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                            .allowsHitTesting(false)
                     )
                 Image(systemName: icon)
                     .font(.system(size: 21))
                     .foregroundStyle(theme.accentForegroundColor)
             }
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(DotfilesTypography.pageTitle)
                 .foregroundStyle(theme.fgOnBgColor)
             Text(detail)
-                .font(.system(size: 12.5))
+                .font(DotfilesTypography.body)
                 .foregroundStyle(theme.fgMutedColor)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)

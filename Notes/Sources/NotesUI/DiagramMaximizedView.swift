@@ -154,17 +154,9 @@ public struct DiagramMaximizedView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10.5, weight: .bold))
                         Text("Back to Page")
-                            .font(.system(size: 12, weight: .medium))
                     }
-                    .foregroundStyle(theme.accentForegroundColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                            .fill(theme.bg1Color)
-                    )
                 }
-                .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius))
+                .buttonStyle(SuiteButtonStyle(.secondary, size: .compact, theme: theme))
 
                 DotfilesDivider(theme: theme, axis: .vertical).frame(height: 16)
             }
@@ -380,10 +372,10 @@ public struct DiagramMaximizedView: View {
         VStack(spacing: 14) {
             VStack(spacing: 4) {
                 Text("Visual Canvas")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.fgOnBgColor)
+                    .font(DotfilesTypography.pageTitle)
+                    .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                 Text("Pick a reusable diagram template, insert linked notes from your library, or double-click to start drawing.")
-                    .font(.system(size: 12))
+                    .font(DotfilesTypography.control)
                     .foregroundStyle(theme.fgMutedColor)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
@@ -399,15 +391,19 @@ public struct DiagramMaximizedView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(theme.accentForegroundColor)
                             Text(template.name)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(theme.fgOnBg1Color)
+                                .font(DotfilesTypography.control)
+                                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.bg1Color))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous).fill(theme.surfaceRaisedColor))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
+                                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                                .allowsHitTesting(false)
+                        )
                     }
-                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: 7, hoverTint: theme.cardRowHoverColor))
+                    .buttonStyle(DotfilesPlainFocusButtonStyle(theme: theme, cornerRadius: DotfilesDesignTokens.controlRadius, hoverTint: theme.cardRowHoverColor))
                 }
             }
 
@@ -430,12 +426,13 @@ public struct DiagramMaximizedView: View {
         }
         .padding(20)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(theme.bgColor.opacity(0.92))
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                .fill(theme.surfaceRaisedColor.opacity(0.95))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+            RoundedRectangle(cornerRadius: DotfilesDesignTokens.sheetRadius, style: .continuous)
+                .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                .allowsHitTesting(false)
         )
     }
 

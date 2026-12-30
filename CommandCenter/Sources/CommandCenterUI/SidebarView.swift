@@ -11,47 +11,55 @@ public struct SidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            DotfilesSidebarBrandHeader(
+                title: "Command Center",
+                systemImage: "waveform.path.ecg",
+                theme: theme
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     monitorSection
                     consoleSection
                     pinnedSection
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 12)
+                .padding(.vertical, 8)
             }
 
-            DotfilesDivider(theme: theme, subtle: true)
-
-            // Quiet hairline-separated hardware summary footer (no heavy boxed card)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            // Quiet unboxed hardware summary footer
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 7) {
                     Image(systemName: "laptopcomputer")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(theme.fgMutedColor)
                         .accessibilityHidden(true)
                     Text(store.hardware.chipName)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(DotfilesTypography.controlStrong)
                         .foregroundStyle(theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
                 Text(String(format: "%.0f GB · %d Cores · Up %@", store.hardware.totalMemoryGB, store.hardware.totalCores, store.hardware.uptimeString))
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(DotfilesTypography.secondary.monospacedDigit())
                     .foregroundStyle(theme.fgMutedColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 Text(store.hardware.osVersionString)
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(DotfilesTypography.secondary.monospacedDigit())
                     .foregroundStyle(theme.fgSubtleColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
             .accessibilityElement(children: .combine)
         }
         .frame(width: store.sidebarWidth)
@@ -84,7 +92,7 @@ public struct SidebarView: View {
 
     private var monitorSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            sectionHeader("MONITOR")
+            sectionHeader("Monitor")
             navRow(.overview, icon: "square.grid.2x2")
             navRow(.processes, icon: "waveform.path.ecg", badge: "\(store.processes.count)")
             navRow(.network, icon: "network", badge: "\(store.sockets.count)")
@@ -95,7 +103,7 @@ public struct SidebarView: View {
         let faultErr = store.faultAndErrorCount
         let crashCount = store.crashLoopAgentCount
         return VStack(alignment: .leading, spacing: 2) {
-            sectionHeader("CONSOLE")
+            sectionHeader("Console")
             navRow(
                 .logs,
                 icon: "terminal",
@@ -113,7 +121,7 @@ public struct SidebarView: View {
 
     private var pinnedSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            sectionHeader("PINNED")
+            sectionHeader("Pinned")
             pinnedRow(name: "Core", bundleIdentifier: "com.dotfiles.core", tag: "Suite", semantic: .green)
             pinnedRow(name: "VPN", bundleIdentifier: "com.dotfiles.vpn", tag: store.telemetry.network.vpnInterface ?? "WG", semantic: .aqua)
             pinnedRow(name: "Files", bundleIdentifier: "com.dotfiles.files", tag: "Suite", semantic: .blue)
@@ -123,8 +131,8 @@ public struct SidebarView: View {
     }
 
     private func sectionHeader(_ text: String) -> some View {
-        CCSectionLabel(text, theme: theme)
-            .padding(.horizontal, 6)
+        CCSectionLabel(text, style: .sidebar, theme: theme)
+            .padding(.horizontal, 10)
             .padding(.bottom, 3)
     }
 
@@ -183,15 +191,15 @@ private struct SidebarNavRow: View {
         let badgeTextColor = badgeSemantic.map { theme.statusForegroundColor(for: $0) } ?? theme.fgOnBg2Color
 
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 9) {
                 Image(systemName: icon)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(isSelected ? theme.ghostButtonForegroundColor(isActive: true) : theme.fgMutedColor)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor)
                     .frame(width: 16)
                     .accessibilityHidden(true)
 
                 Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .font(isSelected ? DotfilesTypography.sidebarItemSelected : DotfilesTypography.sidebarItem)
                     .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                     .lineLimit(1)
 
@@ -215,15 +223,15 @@ private struct SidebarNavRow: View {
                         )
                     } else {
                         Text(badge)
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .font(DotfilesTypography.secondary.monospacedDigit())
                             .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor.opacity(0.85) : theme.fgSubtleColor)
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
+            .padding(.horizontal, 10)
+            .frame(minHeight: DotfilesDesignTokens.sidebarRowMinHeight)
             .background(
-                RoundedRectangle(cornerRadius: CCDesign.controlRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous)
                     .fill(isSelected ? theme.sidebarSelectionBgColor : Color.clear)
             )
             .contentShape(Rectangle())
@@ -231,12 +239,13 @@ private struct SidebarNavRow: View {
         .buttonStyle(
             DotfilesPlainFocusButtonStyle(
                 theme: theme,
-                cornerRadius: CCDesign.controlRadius,
+                cornerRadius: DotfilesDesignTokens.tileRadius,
                 hoverTint: isSelected ? nil : theme.sidebarHoverColor
             )
         )
         .accessibilityLabel(badge.map { "\(title), \($0)" } ?? title)
         .accessibilityValue(isSelected ? "Selected" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -250,7 +259,7 @@ private struct SidebarPinnedRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 9) {
                 Group {
                     if isRunning {
                         Circle()
@@ -260,23 +269,23 @@ private struct SidebarPinnedRow: View {
                             .strokeBorder(theme.fgSubtleColor.opacity(0.75), lineWidth: 1.25)
                     }
                 }
-                .frame(width: 7, height: 7)
-                .padding(.horizontal, 4.5)
+                .frame(width: DotfilesDesignTokens.statusDotSize, height: DotfilesDesignTokens.statusDotSize)
+                .frame(width: 16)
                 .accessibilityHidden(true)
 
                 Text(name)
-                    .font(.system(size: 12))
+                    .font(isRunning ? DotfilesTypography.control : DotfilesTypography.secondary)
                     .foregroundStyle(isRunning ? theme.fgOnBgDimColor : theme.fgMutedColor)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
 
                 Text(tag)
-                    .font(.system(size: 10.5))
+                    .font(DotfilesTypography.secondary)
                     .foregroundStyle(theme.fgSubtleColor)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(

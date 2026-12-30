@@ -51,7 +51,7 @@ public struct LaunchAgentsView: View {
                     Spacer(minLength: 8)
 
                     Text("\(agents.count) of \(store.launchAgents.count) services")
-                        .font(.system(size: 11.5).monospacedDigit())
+                        .font(DotfilesTypography.statusBar.monospacedDigit())
                         .foregroundStyle(theme.fgMutedColor)
                         .lineLimit(1)
                         .fixedSize()
@@ -126,14 +126,14 @@ private struct LaunchAgentRowView: View {
 
         HStack(spacing: 8) {
             Text(agent.label)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .font(DotfilesTypography.mono.weight(.medium))
                 .foregroundStyle(theme.fgOnBgColor)
                 .lineLimit(1)
                 .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
 
             if !isNarrow {
                 Text(agent.domain)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(DotfilesTypography.mono)
                     .foregroundStyle(theme.fgMutedColor)
                     .frame(width: 68, alignment: .leading)
             }

@@ -40,10 +40,10 @@ public struct CreateThemeSheet: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Create Theme from Wallpaper")
-                            .font(.title3.weight(.semibold))
+                            .font(DotfilesTypography.pageTitle)
                             .foregroundStyle(theme.fgOnBgColor)
                         Text("Palette synthesized locally in OKLCH with WCAG contrast verification.")
-                            .font(.caption)
+                            .font(DotfilesTypography.secondary)
                             .foregroundStyle(theme.fgMutedColor)
                     }
                     Spacer()
@@ -118,12 +118,15 @@ public struct CreateThemeSheet: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Appearance")
-                                .font(.caption.weight(.medium))
+                                .font(DotfilesTypography.sidebarSectionLabel)
                                 .foregroundStyle(theme.fgMutedColor)
-                            Picker("Appearance", selection: Binding(
-                                get: { model.createDraft?.mode ?? draft.mode },
-                                set: { model.updateDraftAsync(mode: $0) }
-                            )) {
+                            Picker(
+                                "Appearance",
+                                selection: Binding(
+                                    get: { model.createDraft?.mode ?? draft.mode },
+                                    set: { model.updateDraftAsync(mode: $0) }
+                                )
+                            ) {
                                 Text("Dark").tag(ThemeMode.dark)
                                 Text("Light").tag(ThemeMode.light)
                             }

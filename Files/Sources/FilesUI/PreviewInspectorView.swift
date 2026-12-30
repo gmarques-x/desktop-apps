@@ -253,11 +253,11 @@ public struct PreviewInspectorView: View {
         // Title & Kind
         VStack(alignment: .leading, spacing: 3) {
             Text(meta.name)
-                .font(.system(size: 13, weight: .semibold))
+                .font(DotfilesTypography.sectionTitle)
                 .foregroundStyle(theme.fgOnBgColor)
                 .textSelection(.enabled)
             Text(meta.kindDescription)
-                .font(.system(size: 11.5))
+                .font(DotfilesTypography.secondary)
                 .foregroundStyle(theme.fgMutedColor)
         }
 
@@ -287,7 +287,8 @@ public struct PreviewInspectorView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous).fill(theme.bg1Color))
+            .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).fill(theme.surfaceRaisedColor))
+            .overlay(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1).allowsHitTesting(false))
         }
 
         // Metadata Grid
@@ -323,7 +324,8 @@ public struct PreviewInspectorView: View {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous).fill(theme.bg1Color))
+        .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).fill(theme.surfaceRaisedColor))
+        .overlay(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1).allowsHitTesting(false))
 
         // Permissions
         VStack(alignment: .leading, spacing: 7) {
@@ -346,7 +348,8 @@ public struct PreviewInspectorView: View {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous).fill(theme.bg1Color))
+        .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).fill(theme.surfaceRaisedColor))
+        .overlay(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1).allowsHitTesting(false))
 
         // Quick Actions
         VStack(alignment: .leading, spacing: 6) {
@@ -461,12 +464,13 @@ public struct PreviewInspectorView: View {
                 if totalFileBytes > 0 {
                     Text("Selected files: \(FilesFormatters.formatSize(totalFileBytes))")
                         .font(.system(size: 11.5).monospacedDigit())
-                        .foregroundStyle(theme.fgOnBg1Color)
+                        .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                 }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.tileRadius, style: .continuous).fill(theme.bg1Color))
+            .background(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).fill(theme.surfaceRaisedColor))
+            .overlay(RoundedRectangle(cornerRadius: DotfilesDesignTokens.cardRadius, style: .continuous).strokeBorder(theme.cardBorderColor, lineWidth: 1).allowsHitTesting(false))
 
             DotfilesSectionHeader("Batch Actions", theme: theme)
             DotfilesFlowLayout(spacing: 6, lineSpacing: 6) {
@@ -503,7 +507,7 @@ public struct PreviewInspectorView: View {
                 .frame(width: 78, alignment: .leading)
             Text(value)
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(theme.fgOnBg1Color)
+                .foregroundStyle(theme.fgOnSurfaceRaisedColor)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

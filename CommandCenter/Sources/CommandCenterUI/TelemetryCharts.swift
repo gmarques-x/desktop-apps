@@ -1395,21 +1395,17 @@ public struct OverviewTimelineChartView: View, AXChartDescriptorRepresentable {
 
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, size in
-                    // Minimal clean plot horizontal gridlines (no heavy boxed frame)
+                    // Minimal clean plot horizontal gridlines (solid quiet hairlines)
                     for frac in [0.0, 0.25, 0.5, 0.75, 1.0] as [Double] {
                         let y = padT + plotH * (1.0 - CGFloat(frac))
                         var line = Path()
                         line.move(to: CGPoint(x: padL, y: y))
                         line.addLine(to: CGPoint(x: padL + plotW, y: y))
-                        if frac == 0.0 {
-                            ctx.stroke(line, with: .color(theme.dividerColor), lineWidth: 1)
-                        } else {
-                            ctx.stroke(
-                                line,
-                                with: .color(theme.subtleDividerColor.opacity(0.75)),
-                                style: StrokeStyle(lineWidth: 1, dash: frac == 1.0 ? [] : [2, 4])
-                            )
-                        }
+                        ctx.stroke(
+                            line,
+                            with: .color(frac == 0.0 ? theme.dividerColor : theme.subtleDividerColor),
+                            lineWidth: 1
+                        )
 
                         let labelText = formatYAxisTick(yMax * frac)
                         let text = Text(labelText)
@@ -1544,10 +1540,10 @@ public struct OverviewTimelineChartView: View, AXChartDescriptorRepresentable {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(theme.bgDimColor.opacity(reduceTransparency ? 1.0 : 0.92))
+                            Capsule().fill(theme.surfaceRaisedColor.opacity(reduceTransparency ? 1.0 : 0.94))
                         )
                         .overlay(
-                            Capsule().strokeBorder(strokeColor.opacity(0.42), lineWidth: 1)
+                            Capsule().strokeBorder(strokeColor.opacity(0.38), lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -1600,11 +1596,12 @@ public struct OverviewTimelineChartView: View, AXChartDescriptorRepresentable {
                     .frame(width: tooltipWidth, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                            .fill(theme.bgDimColor.opacity(reduceTransparency ? 1.0 : 0.96))
+                            .fill(theme.surfaceRaisedColor.opacity(reduceTransparency ? 1.0 : 0.96))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: CCDesign.tileRadius, style: .continuous)
-                            .strokeBorder(theme.cardBorderColor, lineWidth: 1)
+                            .strokeBorder(theme.strongBorderColor, lineWidth: 1)
+                            .allowsHitTesting(false)
                     )
                     .shadow(color: theme.adaptiveShadowColor(darkOpacity: 0.28, lightOpacity: 0.12), radius: 8, y: 3)
                     .position(x: posX, y: posY)
@@ -1754,7 +1751,7 @@ private func drawCleanAreaSeries(
     ctx.stroke(
         strokePath,
         with: .color(color),
-        style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
+        style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
     )
 
     if showEndpoint {

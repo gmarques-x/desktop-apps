@@ -20,14 +20,38 @@ public struct SidebarView: View {
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(sidebar.sectionOrder) { section in
-                    sectionView(for: section)
+        let isNetworkLocation = activeLocation.isNetwork
+
+        VStack(spacing: 0) {
+            DotfilesSidebarBrandHeader(
+                title: "Files",
+                systemImage: "folder",
+                theme: theme
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(sidebar.sectionOrder) { section in
+                        sectionView(for: section)
+                    }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 12)
+
+            DotfilesStatusIndicator(
+                isNetworkLocation ? "Network" : store.bootVolumeName,
+                semantic: isNetworkLocation ? .purple : .green,
+                theme: theme
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .help(isNetworkLocation ? "Browsing network locations" : "Local volume: \(store.bootVolumeName)")
         }
         .frame(width: store.sidebarWidth)
         .background(theme.bgDimColor)
@@ -203,11 +227,11 @@ public struct SidebarView: View {
                 HStack(spacing: 7) {
                     Image(systemName: item.symbolName())
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isSelected ? theme.accentForegroundColor : theme.statusForegroundColor(for: .blue))
+                        .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor)
                         .frame(width: 16)
 
                     Text(name)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -262,6 +286,7 @@ public struct SidebarView: View {
                         : (isBeingDragged ? theme.accentColor.opacity(0.55) : Color.clear),
                     lineWidth: isFileDropTarget ? 1.5 : 1
                 )
+                .allowsHitTesting(false)
         )
         .scaleEffect(isBeingDragged ? 1.02 : 1.0)
         .shadow(
@@ -403,11 +428,11 @@ public struct SidebarView: View {
             HStack(spacing: 7) {
                 Image(systemName: provider.symbolName)
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(isSelected ? theme.accentForegroundColor : theme.statusForegroundColor(for: .aqua))
+                    .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgMutedColor)
                     .frame(width: 16)
 
                 Text(provider.name)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -911,13 +936,13 @@ public struct SidebarView: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(
                             isSelected
-                                ? theme.accentForegroundColor
-                                : (location.kind == .trash ? theme.fgMutedColor : theme.statusForegroundColor(for: .purple))
+                                ? theme.sidebarSelectionFgColor
+                                : theme.fgMutedColor
                         )
                         .frame(width: 16)
 
                     Text(location.name)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? theme.sidebarSelectionFgColor : theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
