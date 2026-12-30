@@ -27,6 +27,10 @@ public struct NotesRootView: View {
         return false
     }
 
+    private var inFocusChrome: Bool {
+        store.focusMode && !isMaximizedDiagram
+    }
+
     public var body: some View {
         let theme: NotesThemePalette = themeMonitor.palette
 
@@ -64,7 +68,7 @@ public struct NotesRootView: View {
                 DotfilesMotion.animation(.easeInOut(duration: 0.16), reduceMotion: reduceMotion),
                 value: store.focusMode
             )
-            .background(theme.bgColor)
+            .background(inFocusChrome ? theme.bgColor : theme.bgDimColor)
             .environment(\.dotfilesTheme, theme)
             .preferredColorScheme(theme.colorScheme)
             .tint(theme.accentColor)
@@ -156,14 +160,7 @@ public struct NotesRootView: View {
                 store.sidebarWidth,
                 maxAvailableWidth: maxSidebarWidth
             )
-            let paperWidth: CGFloat = (!store.focusMode && !isNarrow && store.sidebarVisible)
-                ? max(0, totalWidth - dockedSidebarWidth)
-                : totalWidth
-            let inFocusChrome: Bool = store.focusMode && !isMaximizedDiagram
-            let useInlineHeaderSearch: Bool = !inFocusChrome && paperWidth >= NotesTopBarView.inlineSearchMinWidth
-            let sidebarLeadingOffset: CGFloat = (!inFocusChrome && !isNarrow && store.sidebarVisible)
-                ? dockedSidebarWidth
-                : 0
+            let useInlineHeaderSearch: Bool = !inFocusChrome && totalWidth >= NotesTopBarView.inlineSearchMinWidth
             let toastTransition: AnyTransition = reduceMotion
                 ? .opacity
                 : .opacity.combined(with: .move(edge: .bottom))
@@ -174,9 +171,7 @@ public struct NotesRootView: View {
                     totalWidth: totalWidth,
                     isNarrow: isNarrow,
                     dockedSidebarWidth: dockedSidebarWidth,
-                    maxSidebarWidth: maxSidebarWidth,
-                    paperWidth: paperWidth,
-                    inFocusChrome: inFocusChrome
+                    maxSidebarWidth: maxSidebarWidth
                 )
 
                 // Search results: inline dropdown below header when header search is active,
@@ -185,8 +180,7 @@ public struct NotesRootView: View {
                     if useInlineHeaderSearch {
                         headerSearchDropdownOverlay(
                             theme: theme,
-                            paperWidth: paperWidth,
-                            sidebarLeadingOffset: sidebarLeadingOffset
+                            totalWidth: totalWidth
                         )
                         .zIndex(30)
                         .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
@@ -243,21 +237,32 @@ public struct NotesRootView: View {
         totalWidth: CGFloat,
         isNarrow: Bool,
         dockedSidebarWidth: CGFloat,
-        maxSidebarWidth: CGFloat,
-        paperWidth: CGFloat,
-        inFocusChrome: Bool
+        maxSidebarWidth: CGFloat
     ) -> some View {
         if inFocusChrome {
             focusLayout(theme: theme)
-        } else if isNarrow {
-            narrowLayout(theme: theme, totalWidth: totalWidth)
         } else {
-            desktopLayout(
-                theme: theme,
-                dockedSidebarWidth: dockedSidebarWidth,
-                maxSidebarWidth: maxSidebarWidth,
-                paperWidth: paperWidth
-            )
+            // Suite-matched shell: full-width 40pt top bar above sidebar + main canvas.
+            VStack(spacing: 0) {
+                NotesTopBarView(
+                    store: store,
+                    theme: theme,
+                    isSidebarActive: isNarrow ? narrowDrawerOpen : store.sidebarVisible,
+                    availableWidth: totalWidth,
+                    headerSearchController: headerSearchController,
+                    onToggleSidebar: isNarrow ? { toggleNarrowDrawer() } : nil
+                )
+
+                if isNarrow {
+                    narrowBody(theme: theme, totalWidth: totalWidth)
+                } else {
+                    desktopBody(
+                        theme: theme,
+                        dockedSidebarWidth: dockedSidebarWidth,
+                        maxSidebarWidth: maxSidebarWidth
+                    )
+                }
+            }
         }
     }
 
@@ -273,31 +278,20 @@ public struct NotesRootView: View {
         .transition(.opacity)
     }
 
-    private func narrowLayout(theme: NotesThemePalette, totalWidth: CGFloat) -> some View {
+    private func narrowBody(theme: NotesThemePalette, totalWidth: CGFloat) -> some View {
         let drawerWidth: CGFloat = min(256, max(204, totalWidth * 0.84))
         let drawerTransition: AnyTransition = reduceMotion ? .opacity : .move(edge: .leading)
         let shadowColor: Color = theme.adaptiveShadowColor(darkOpacity: 0.42, lightOpacity: 0.18)
 
-        // Narrow layout: full-width paper with slide-over sidebar drawer
+        // Narrow layout: full-width paper below top bar with slide-over sidebar drawer
         return ZStack(alignment: .leading) {
-            VStack(spacing: 0) {
-                NotesTopBarView(
-                    store: store,
-                    theme: theme,
-                    showSidebarControls: true,
-                    availableWidth: totalWidth,
-                    headerSearchController: headerSearchController,
-                    onToggleSidebar: { toggleNarrowDrawer() }
-                )
-
-                mainContent(theme: theme)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(theme.bgColor)
-            }
+            mainContent(theme: theme)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.bgColor)
 
             if narrowDrawerOpen {
                 theme.adaptiveScrimColor(darkOpacity: 0.36, lightOpacity: 0.16)
-                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
                     .onTapGesture { closeNarrowDrawer() }
                     .transition(.opacity)
 
@@ -305,20 +299,19 @@ public struct NotesRootView: View {
                     store: store,
                     theme: theme,
                     width: drawerWidth,
-                    onToggleSidebar: { closeNarrowDrawer() },
                     onAfterSelect: { closeNarrowDrawer() }
                 )
                 .shadow(color: shadowColor, radius: 22, x: 8)
                 .transition(drawerTransition)
             }
         }
+        .clipped()
     }
 
-    private func desktopLayout(
+    private func desktopBody(
         theme: NotesThemePalette,
         dockedSidebarWidth: CGFloat,
-        maxSidebarWidth: CGFloat,
-        paperWidth: CGFloat
+        maxSidebarWidth: CGFloat
     ) -> some View {
         let sidebarTransition: AnyTransition = reduceMotion
             ? .opacity
@@ -328,7 +321,7 @@ public struct NotesRootView: View {
             reduceMotion: reduceMotion
         )
 
-        // Standard desktop layout: full-height sidebar beside full-height paper
+        // Standard desktop layout: sidebar beside paper below the full-width top bar
         return HStack(spacing: 0) {
             if store.sidebarVisible {
                 NotesSidebarView(
@@ -342,57 +335,33 @@ public struct NotesRootView: View {
                 .transition(sidebarTransition)
             }
 
-            VStack(spacing: 0) {
-                NotesTopBarView(
-                    store: store,
-                    theme: theme,
-                    showSidebarControls: !store.sidebarVisible,
-                    availableWidth: paperWidth,
-                    headerSearchController: headerSearchController
-                )
-
-                mainContent(theme: theme)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(theme.bgColor)
-            }
+            mainContent(theme: theme)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.bgColor)
         }
         .animation(sidebarAnimation, value: store.sidebarVisible)
     }
 
     private func headerSearchDropdownOverlay(
         theme: NotesThemePalette,
-        paperWidth: CGFloat,
-        sidebarLeadingOffset: CGFloat
+        totalWidth: CGFloat
     ) -> some View {
-        let dropdownWidth: CGFloat = min(500, max(300, paperWidth - 36))
+        let dropdownWidth: CGFloat = min(500, max(300, totalWidth - 36))
 
-        return ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .top) {
             theme.adaptiveScrimColor(darkOpacity: 0.12, lightOpacity: 0.05)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     dismissSearch()
                 }
 
-            HStack(spacing: 0) {
-                if sidebarLeadingOffset > 0 {
-                    Color.clear
-                        .frame(width: sidebarLeadingOffset, height: 1)
-                        .allowsHitTesting(false)
-                }
-
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    NotesSearchPopoverView(
-                        store: store,
-                        theme: theme,
-                        maxWidth: dropdownWidth,
-                        presentation: .dropdown,
-                        headerController: headerSearchController
-                    )
-                    Spacer(minLength: 0)
-                }
-                .frame(width: paperWidth)
-            }
+            NotesSearchPopoverView(
+                store: store,
+                theme: theme,
+                maxWidth: dropdownWidth,
+                presentation: .dropdown,
+                headerController: headerSearchController
+            )
             .padding(.top, 6)
         }
         .padding(.top, NotesChromeMetrics.headerHeight)

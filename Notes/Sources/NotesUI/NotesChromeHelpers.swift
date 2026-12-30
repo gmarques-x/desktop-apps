@@ -6,10 +6,10 @@ import SwiftUI
 // MARK: - Chrome Metrics & Typography
 
 public enum NotesChromeMetrics {
-    public static let headerHeight: CGFloat = 46
-    public static let trafficLightInset: CGFloat = 76
+    public static let headerHeight: CGFloat = DotfilesDesignTokens.toolbarHeight
+    public static let trafficLightInset: CGFloat = 68
     public static let narrowBreakpoint: CGFloat = 690
-    public static let compactBreakpoint: CGFloat = 860
+    public static let compactBreakpoint: CGFloat = 960
     public static let ultraCompactBreakpoint: CGFloat = 520
     public static let minWindowWidth: CGFloat = 420
     public static let minWindowHeight: CGFloat = 440

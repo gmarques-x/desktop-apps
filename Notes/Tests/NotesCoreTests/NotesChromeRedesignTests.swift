@@ -94,6 +94,8 @@ struct NotesChromeRedesignTests {
 
     @Test("Editor font size clamping respects configured bounds")
     func testEditorFontSizeClamping() {
+        #expect(NotesChromeMetrics.headerHeight == DotfilesDesignTokens.toolbarHeight)
+        #expect(NotesChromeMetrics.trafficLightInset == 68)
         #expect(NotesChromeMetrics.clampedEditorFontSize(8) == NotesChromeMetrics.editorFontSizeRange.lowerBound)
         #expect(NotesChromeMetrics.clampedEditorFontSize(16) == 16)
         #expect(NotesChromeMetrics.clampedEditorFontSize(40) == NotesChromeMetrics.editorFontSizeRange.upperBound)
@@ -230,8 +232,10 @@ struct NotesChromeRedesignTests {
 
         controller.applyTheme(Self.lightTheme)
         #expect(window.appearance?.name == .aqua)
+        #expect(window.backgroundColor == Self.lightTheme.nsBgDimColor)
 
         controller.applyTheme(.everforestDark)
         #expect(window.appearance?.name == .darkAqua)
+        #expect(window.backgroundColor == DotfilesThemePalette.everforestDark.nsBgDimColor)
     }
 }

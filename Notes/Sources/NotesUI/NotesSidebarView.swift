@@ -8,7 +8,6 @@ public struct NotesSidebarView: View {
     private let explicitWidth: CGFloat?
     private let resizable: Bool
     private let maxResizableWidth: CGFloat?
-    private let onToggleSidebar: (() -> Void)?
     private let onAfterSelect: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -18,7 +17,6 @@ public struct NotesSidebarView: View {
         width: CGFloat? = nil,
         resizable: Bool = false,
         maxResizableWidth: CGFloat? = nil,
-        onToggleSidebar: (() -> Void)? = nil,
         onAfterSelect: (() -> Void)? = nil
     ) {
         self.store = store
@@ -26,50 +24,19 @@ public struct NotesSidebarView: View {
         self.explicitWidth = width
         self.resizable = resizable
         self.maxResizableWidth = maxResizableWidth
-        self.onToggleSidebar = onToggleSidebar
         self.onAfterSelect = onAfterSelect
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Top titlebar strip matching paper header height (traffic lights on leading, toggle on trailing)
-            ZStack {
-                DotfilesWindowDragArea()
-
-                HStack(spacing: 6) {
-                    Color.clear
-                        .frame(width: NotesChromeMetrics.trafficLightInset - 10, height: 1)
-
-                    Spacer(minLength: 4)
-
-                    DotfilesIconButton(
-                        systemName: "sidebar.left",
-                        tooltip: "Toggle Sidebar (⌥⌘S)",
-                        accessibilityLabel: "Toggle Sidebar",
-                        size: .toolbar,
-                        iconSize: 12.5,
-                        surface: .bgDim,
-                        theme: theme
-                    ) {
-                        if let onToggleSidebar {
-                            onToggleSidebar()
-                        } else {
-                            store.toggleSidebar()
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
-            .frame(height: NotesChromeMetrics.headerHeight)
-
             DotfilesSidebarBrandHeader(
                 title: "Notes",
                 systemImage: "note.text",
                 theme: theme
             )
-            .padding(.horizontal, 14)
-            .padding(.top, 2)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             if let errorMessage = store.sidebarLoadError {
                 Spacer()
@@ -250,7 +217,7 @@ private struct SidebarResizeHandle: View {
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        ZStack(alignment: .center) {
             Rectangle()
                 .fill(isActive ? theme.accentColor.opacity(dragStartWidth != nil ? 0.85 : 0.55) : theme.dividerColor)
                 .frame(width: isActive ? 2 : 1)

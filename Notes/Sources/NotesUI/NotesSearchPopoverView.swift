@@ -857,7 +857,7 @@ internal struct NotesSpotlightTextField: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
-        field.textColor = theme.nsFgOnBg1Color
+        field.textColor = theme.nsFgOnSurfaceRaisedColor
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.placeholderAttributedString = placeholderAttributed()
@@ -879,7 +879,7 @@ internal struct NotesSpotlightTextField: NSViewRepresentable {
     func updateNSView(_ nsView: SpotlightNSTextField, context: Context) {
         context.coordinator.parent = self
         nsView.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
-        nsView.textColor = theme.nsFgOnBg1Color
+        nsView.textColor = theme.nsFgOnSurfaceRaisedColor
         nsView.placeholderAttributedString = placeholderAttributed()
         if nsView.stringValue != text {
             nsView.stringValue = text

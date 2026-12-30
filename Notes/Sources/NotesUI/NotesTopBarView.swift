@@ -6,7 +6,7 @@ public struct NotesTopBarView: View {
 
     @Bindable var store: NotesWorkspaceStore
     let theme: NotesThemePalette
-    private let showSidebarControls: Bool
+    private let isSidebarActiveOverride: Bool?
     private let availableWidth: CGFloat
     private let onToggleSidebar: (() -> Void)?
     private let headerSearchController: NotesHeaderSearchController?
@@ -15,13 +15,13 @@ public struct NotesTopBarView: View {
     public init(
         store: NotesWorkspaceStore,
         theme: NotesThemePalette,
-        showSidebarControls: Bool = false,
+        isSidebarActive: Bool? = nil,
         availableWidth: CGFloat = 960,
         onToggleSidebar: (() -> Void)? = nil
     ) {
         self.store = store
         self.theme = theme
-        self.showSidebarControls = showSidebarControls
+        self.isSidebarActiveOverride = isSidebarActive
         self.availableWidth = availableWidth
         self.onToggleSidebar = onToggleSidebar
         self.headerSearchController = nil
@@ -30,17 +30,21 @@ public struct NotesTopBarView: View {
     internal init(
         store: NotesWorkspaceStore,
         theme: NotesThemePalette,
-        showSidebarControls: Bool = false,
+        isSidebarActive: Bool? = nil,
         availableWidth: CGFloat = 960,
         headerSearchController: NotesHeaderSearchController?,
         onToggleSidebar: (() -> Void)? = nil
     ) {
         self.store = store
         self.theme = theme
-        self.showSidebarControls = showSidebarControls
+        self.isSidebarActiveOverride = isSidebarActive
         self.availableWidth = availableWidth
         self.onToggleSidebar = onToggleSidebar
         self.headerSearchController = headerSearchController
+    }
+
+    private var isSidebarActive: Bool {
+        isSidebarActiveOverride ?? store.sidebarVisible
     }
 
     private var activeSearchController: NotesHeaderSearchController {
@@ -66,7 +70,7 @@ public struct NotesTopBarView: View {
     }
 
     private var isCompactTrailing: Bool {
-        availableWidth < 720
+        availableWidth < 800
     }
 
     private var isUltraCompact: Bool {
@@ -74,48 +78,58 @@ public struct NotesTopBarView: View {
     }
 
     private var useCompactBreadcrumb: Bool {
-        !showInlineSearch || (showSidebarControls && availableWidth < 680)
+        !showInlineSearch || availableWidth < 720
     }
 
     private var bookTitleMaxWidth: CGFloat {
-        if availableWidth >= 960 { return 140 }
-        if availableWidth >= 720 { return 110 }
-        return 84
+        if isMaximizedDiagram {
+            return availableWidth >= 1080 ? 105 : 80
+        }
+        if availableWidth >= 1080 { return 135 }
+        if availableWidth >= 960 { return 105 }
+        if availableWidth >= 800 { return 80 }
+        return 90
     }
 
     private var chapterTitleMaxWidth: CGFloat {
         if useCompactBreadcrumb {
-            return showInlineSearch ? 112 : 148
+            if !showInlineSearch { return 124 }
+            return availableWidth >= 620 ? 112 : 92
         }
-        if availableWidth >= 960 { return 160 }
-        if availableWidth >= 720 { return 124 }
-        return 102
+        if isMaximizedDiagram {
+            return availableWidth >= 1080 ? 115 : 90
+        }
+        if availableWidth >= 1080 { return 165 }
+        if availableWidth >= 960 { return 125 }
+        if availableWidth >= 800 { return 95 }
+        return 105
     }
 
     private var diagramTitleMaxWidth: CGFloat {
-        availableWidth >= 960 ? 140 : 96
+        availableWidth >= 1080 ? 125 : 92
     }
 
     private var searchMinWidth: CGFloat {
-        if availableWidth >= 960 { return 200 }
-        if availableWidth >= 720 { return 170 }
+        if availableWidth >= 1080 { return 180 }
+        if availableWidth >= 800 { return 160 }
         return 148
     }
 
     private var searchIdealWidth: CGFloat {
-        if availableWidth >= 960 { return 260 }
-        if availableWidth >= 720 { return 220 }
-        return 192
+        if availableWidth >= 1080 { return 240 }
+        if availableWidth >= 800 { return 205 }
+        return 176
     }
 
     private var searchMaxWidth: CGFloat {
-        if availableWidth >= 960 { return 300 }
-        if availableWidth >= 720 { return 250 }
-        return 216
+        if availableWidth >= 1080 { return 260 }
+        if availableWidth >= 720 { return 220 }
+        if availableWidth >= 620 { return 196 }
+        return 176
     }
 
     private var searchPlaceholder: String {
-        availableWidth >= 720 ? "Search notes or > commands…" : "Search notes…"
+        availableWidth >= 800 ? "Search notes or > commands…" : "Search notes…"
     }
 
     private var activeLocation: (book: NotesBookEntry, chapter: NotesChapterEntry)? {
@@ -132,79 +146,63 @@ public struct NotesTopBarView: View {
     }
 
     public var body: some View {
-        ZStack {
-            DotfilesWindowDragArea()
-
+        DotfilesTopBar(
+            theme: theme,
+            leadingTrafficLightInset: NotesChromeMetrics.trafficLightInset
+        ) {
             HStack(spacing: isUltraCompact ? 4 : 8) {
-                HStack(spacing: isUltraCompact ? 3 : 5) {
-                    if showSidebarControls {
-                        Color.clear
-                            .frame(width: NotesChromeMetrics.trafficLightInset - 12, height: 1)
-
-                        DotfilesIconButton(
-                            systemName: "sidebar.left",
-                            tooltip: "Show Sidebar (⌥⌘S)",
-                            accessibilityLabel: "Show Sidebar",
-                            size: .toolbar,
-                            iconSize: 12.5,
-                            surface: .bg,
-                            theme: theme
-                        ) {
-                            if let onToggleSidebar {
-                                onToggleSidebar()
-                            } else {
-                                store.toggleSidebar()
-                            }
-                        }
+                DotfilesIconButton(
+                    systemName: "sidebar.left",
+                    tooltip: "Toggle Sidebar (⌥⌘S)",
+                    accessibilityLabel: "Toggle Sidebar",
+                    isActive: isSidebarActive,
+                    size: .toolbar,
+                    iconSize: 12,
+                    surface: .bgDim,
+                    theme: theme
+                ) {
+                    if let onToggleSidebar {
+                        onToggleSidebar()
+                    } else {
+                        store.toggleSidebar()
                     }
-
-                    if !showInlineSearch {
-                        DotfilesIconButton(
-                            systemName: "magnifyingglass",
-                            tooltip: "Search Notes (⌘P)",
-                            accessibilityLabel: "Search Notes",
-                            size: .toolbar,
-                            iconSize: 12.5,
-                            surface: .bg,
-                            theme: theme
-                        ) {
-                            store.focusQuickSearch()
-                        }
-                    }
-
-                    breadcrumbsView
-                }
-                .layoutPriority(0)
-
-                Spacer(minLength: 6)
-
-                if showInlineSearch {
-                    NotesHeaderSearchField(
-                        store: store,
-                        controller: activeSearchController,
-                        theme: theme,
-                        placeholder: searchPlaceholder
-                    )
-                    .frame(
-                        minWidth: searchMinWidth,
-                        idealWidth: searchIdealWidth,
-                        maxWidth: searchMaxWidth
-                    )
-                    .layoutPriority(1)
-
-                    Spacer(minLength: 6)
                 }
 
-                trailingControls
-                    .layoutPriority(2)
+                if !showInlineSearch {
+                    DotfilesIconButton(
+                        systemName: "magnifyingglass",
+                        tooltip: "Search Notes (⌘P)",
+                        accessibilityLabel: "Search Notes",
+                        size: .toolbar,
+                        iconSize: 12,
+                        surface: .bgDim,
+                        theme: theme
+                    ) {
+                        store.focusQuickSearch()
+                    }
+                }
+
+                breadcrumbsView
             }
-            .padding(.leading, showSidebarControls ? 12 : (isCompactTrailing ? 14 : 18))
-            .padding(.trailing, isUltraCompact ? 10 : (isCompactTrailing ? 12 : 16))
-        }
-        .frame(height: NotesChromeMetrics.headerHeight)
-        .background(theme.bgColor)
-        .overlay(alignment: .bottom) {
-            DotfilesDivider(theme: theme, subtle: true)
+            .layoutPriority(0)
+        } center: {
+            if showInlineSearch {
+                NotesHeaderSearchField(
+                    store: store,
+                    controller: activeSearchController,
+                    theme: theme,
+                    placeholder: searchPlaceholder
+                )
+                .frame(
+                    minWidth: searchMinWidth,
+                    idealWidth: searchIdealWidth,
+                    maxWidth: searchMaxWidth
+                )
+                .layoutPriority(1)
+            }
+        } trailing: {
+            trailingControls
+                .layoutPriority(2)
         }
     }
 
@@ -263,22 +261,14 @@ public struct NotesTopBarView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            NotesBookSpineIcon(
-                                bookName: loc.book.name,
-                                customIcon: loc.book.icon,
-                                theme: theme,
-                                scale: 0.84
-                            )
-                            Text(loc.chapter.name)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(theme.fgMutedColor)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: chapterTitleMaxWidth, alignment: .leading)
-                        }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 4)
+                        Text(loc.chapter.name)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.fgOnBgDimColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: chapterTitleMaxWidth, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 4)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -310,23 +300,14 @@ public struct NotesTopBarView: View {
                             store.promptNewChapter(in: loc.book.url)
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            NotesBookSpineIcon(
-                                bookName: loc.book.name,
-                                customIcon: loc.book.icon,
-                                customColor: loc.book.color,
-                                theme: theme,
-                                scale: 0.88
-                            )
-                            Text(loc.book.name)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(theme.fgMutedColor)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: bookTitleMaxWidth, alignment: .leading)
-                        }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 4)
+                        Text(loc.book.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(theme.fgMutedColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: bookTitleMaxWidth, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 4)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -360,12 +341,12 @@ public struct NotesTopBarView: View {
                         }
                     } label: {
                         Text(loc.chapter.name)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(theme.fgMutedColor)
+                            .font(.system(size: 12.5, weight: isMaximizedDiagram ? .medium : .semibold))
+                            .foregroundStyle(isMaximizedDiagram ? theme.fgMutedColor : theme.fgOnBgDimColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: chapterTitleMaxWidth, alignment: .leading)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, 4)
                             .padding(.vertical, 4)
                     }
                     .menuStyle(.borderlessButton)
@@ -382,7 +363,7 @@ public struct NotesTopBarView: View {
 
                     Text(diagramTitle)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBgColor)
+                        .foregroundStyle(theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: diagramTitleMaxWidth, alignment: .leading)
@@ -408,8 +389,8 @@ public struct NotesTopBarView: View {
                             .foregroundStyle(theme.fgSubtleColor)
                     }
                     Text(chapter)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.fgMutedColor)
+                        .font(.system(size: 12.5, weight: isMaximizedDiagram ? .medium : .semibold))
+                        .foregroundStyle(isMaximizedDiagram ? theme.fgMutedColor : theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: chapterTitleMaxWidth, alignment: .leading)
@@ -420,7 +401,7 @@ public struct NotesTopBarView: View {
                         .foregroundStyle(theme.fgSubtleColor)
                     Text(itemTitle)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(theme.fgOnBgColor)
+                        .foregroundStyle(theme.fgOnBgDimColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: diagramTitleMaxWidth, alignment: .leading)
@@ -433,7 +414,7 @@ public struct NotesTopBarView: View {
             Text("Notes")
                 .font(DotfilesTypography.windowTitle)
                 .tracking(-0.15)
-                .foregroundStyle(theme.fgMutedColor)
+                .foregroundStyle(theme.fgOnBgDimColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 4)
                 .allowsHitTesting(false)
@@ -444,73 +425,75 @@ public struct NotesTopBarView: View {
 
     @ViewBuilder
     private var trailingControls: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             if isPageMode || store.externalConflictDetected {
                 saveFeedbackView
-            }
 
-            if !isCompactTrailing {
-                if isPageMode || store.externalConflictDetected {
+                if !isCompactTrailing {
                     DotfilesDivider(theme: theme, axis: .vertical)
-                        .frame(height: 15)
-                        .padding(.horizontal, 5)
+                        .frame(height: 14)
+                        .padding(.horizontal, 2)
                 }
-
-                if isPageMode {
-                    outlineMenuButton
-                    textSizingMenuButton
-                }
-
-                if let selected = store.selectedEntry {
-                    DotfilesIconButton(
-                        systemName: "clock.arrow.circlepath",
-                        tooltip: "Page History",
-                        accessibilityLabel: "Page History",
-                        isActive: store.historyVisible,
-                        size: .toolbar,
-                        iconSize: 12.5,
-                        surface: .bg,
-                        theme: theme
-                    ) {
-                        store.historyVisible.toggle()
-                    }
-
-                    let pinned = store.isPinned(selected)
-                    DotfilesIconButton(
-                        systemName: pinned ? "pin.fill" : "pin",
-                        tooltip: pinned ? "Unpin this page" : "Pin this page",
-                        accessibilityLabel: pinned ? "Unpin this page" : "Pin this page",
-                        isActive: pinned,
-                        size: .toolbar,
-                        iconSize: 12,
-                        surface: .bg,
-                        theme: theme
-                    ) {
-                        store.togglePin(selected)
-                    }
-                }
-            } else if store.selectedEntry != nil || isPageMode {
-                compactPageToolsMenu
             }
 
-            plusCreateMenuButton
+            HStack(spacing: 2) {
+                if !isCompactTrailing {
+                    if isPageMode {
+                        outlineMenuButton
+                        textSizingMenuButton
+                    }
 
-            DotfilesIconButton(
-                systemName: isMaximizedDiagram
-                    ? "arrow.down.right.and.arrow.up.left"
-                    : "arrow.up.left.and.arrow.down.right",
-                tooltip: isMaximizedDiagram ? "Exit Diagram (⇧⌘M)" : "Focus Mode (⇧⌘F)",
-                accessibilityLabel: isMaximizedDiagram ? "Exit Diagram" : "Focus Mode",
-                isActive: store.focusMode || isMaximizedDiagram,
-                size: .toolbar,
-                iconSize: 11.5,
-                surface: .bg,
-                theme: theme
-            ) {
-                if isMaximizedDiagram {
-                    store.exitMaximizedDiagram()
-                } else {
-                    store.toggleFocusMode()
+                    if let selected = store.selectedEntry {
+                        DotfilesIconButton(
+                            systemName: "clock.arrow.circlepath",
+                            tooltip: "Page History",
+                            accessibilityLabel: "Page History",
+                            isActive: store.historyVisible,
+                            size: .toolbar,
+                            iconSize: 12,
+                            surface: .bgDim,
+                            theme: theme
+                        ) {
+                            store.historyVisible.toggle()
+                        }
+
+                        let pinned = store.isPinned(selected)
+                        DotfilesIconButton(
+                            systemName: pinned ? "pin.fill" : "pin",
+                            tooltip: pinned ? "Unpin this page" : "Pin this page",
+                            accessibilityLabel: pinned ? "Unpin this page" : "Pin this page",
+                            isActive: pinned,
+                            size: .toolbar,
+                            iconSize: 12,
+                            surface: .bgDim,
+                            theme: theme
+                        ) {
+                            store.togglePin(selected)
+                        }
+                    }
+                } else if store.selectedEntry != nil || isPageMode {
+                    compactPageToolsMenu
+                }
+
+                plusCreateMenuButton
+
+                DotfilesIconButton(
+                    systemName: isMaximizedDiagram
+                        ? "arrow.down.right.and.arrow.up.left"
+                        : "arrow.up.left.and.arrow.down.right",
+                    tooltip: isMaximizedDiagram ? "Exit Diagram (⇧⌘M)" : "Focus Mode (⇧⌘F)",
+                    accessibilityLabel: isMaximizedDiagram ? "Exit Diagram" : "Focus Mode",
+                    isActive: store.focusMode || isMaximizedDiagram,
+                    size: .toolbar,
+                    iconSize: 11.5,
+                    surface: .bgDim,
+                    theme: theme
+                ) {
+                    if isMaximizedDiagram {
+                        store.exitMaximizedDiagram()
+                    } else {
+                        store.toggleFocusMode()
+                    }
                 }
             }
         }
@@ -772,15 +755,15 @@ private struct TopBarMenuButton<MenuContent: View>: View {
             content()
         } label: {
             Image(systemName: systemName)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(hoverModel.isHovered ? theme.fgOnBgColor : theme.fgMutedColor)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hoverModel.isHovered ? theme.fgOnBgDimColor : theme.fgMutedColor)
                 .frame(
                     width: DotfilesDesignTokens.toolbarIconHitSize.width,
                     height: DotfilesDesignTokens.toolbarIconHitSize.height
                 )
                 .background(
                     RoundedRectangle(cornerRadius: DotfilesDesignTokens.controlRadius, style: .continuous)
-                        .fill(hoverModel.isHovered ? theme.rowHoverColor : Color.clear)
+                        .fill(hoverModel.isHovered ? theme.sidebarHoverColor : Color.clear)
                 )
         }
         .menuStyle(.borderlessButton)

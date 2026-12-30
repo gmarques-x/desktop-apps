@@ -48,7 +48,7 @@ public final class NotesWindowController: NSWindowController, NSWindowDelegate {
 
     public func applyTheme(_ palette: NotesThemePalette) {
         window?.appearance = palette.nsAppearance
-        window?.backgroundColor = palette.nsBgColor
+        window?.backgroundColor = palette.nsBgDimColor
     }
 
     public func replaceStore(_ newStore: NotesWorkspaceStore) {
