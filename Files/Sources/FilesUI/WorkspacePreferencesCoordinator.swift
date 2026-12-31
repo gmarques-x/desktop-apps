@@ -76,7 +76,23 @@ public final class WorkspacePreferencesCoordinator {
         }
     }
 
-    // MARK: - SFTP Client / Terminal Handoff
+    // MARK: - Preferred Terminal & SFTP Handoff
+
+    public static let ghosttyAppPath = "/Applications/Ghostty.app"
+    public static let ghosttyBundleIdentifier = "com.mitchellh.ghostty"
+    public static let appleTerminalBundleIdentifier = "com.apple.Terminal"
+
+    /// Resolves the preferred terminal application URL: Ghostty first, falling back to macOS Terminal.
+    public static func preferredTerminalAppURL(
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        urlForBundleID: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    ) -> URL? {
+        if fileExists(ghosttyAppPath) {
+            return URL(fileURLWithPath: ghosttyAppPath)
+        }
+        return urlForBundleID(ghosttyBundleIdentifier)
+            ?? urlForBundleID(appleTerminalBundleIdentifier)
+    }
 
     /// Resolves and performs a compatible handoff for discovered or manually entered SFTP servers,
     /// avoiding macOS NetFS (which rejects `sftp://`).
@@ -99,7 +115,7 @@ public final class WorkspacePreferencesCoordinator {
             }
         }
 
-        // 2. Otherwise copy the `sftp` command and launch Rex Terminal or macOS Terminal
+        // 2. Otherwise copy the `sftp` command and launch Ghostty or macOS Terminal
         let command = target.cliCommand
         if !dryRun {
             let pb = NSPasteboard.general
@@ -107,16 +123,14 @@ public final class WorkspacePreferencesCoordinator {
             pb.setString(command, forType: .string)
         }
 
-        let rexURL = URL(fileURLWithPath: "/Applications/Rex.app")
-        let terminalAppURL: URL? = FileManager.default.fileExists(atPath: rexURL.path)
-            ? rexURL
-            : (workspace.urlForApplication(withBundleIdentifier: "com.superlogical.rex")
-                ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal"))
+        let terminalAppURL = preferredTerminalAppURL(
+            urlForBundleID: { workspace.urlForApplication(withBundleIdentifier: $0) }
+        )
 
         if let terminalAppURL {
             let appName = OpenWithResolver.cleanAppDisplayName(url: terminalAppURL)
             if !dryRun {
-                if Bundle(url: terminalAppURL)?.bundleIdentifier == "com.apple.Terminal" {
+                if Bundle(url: terminalAppURL)?.bundleIdentifier == appleTerminalBundleIdentifier {
                     let script = "tell application \"Terminal\"\nactivate\ndo script \"\(command.replacingOccurrences(of: "\"", with: "\\\""))\"\nend tell"
                     if let appleScript = NSAppleScript(source: script) {
                         var err: NSDictionary?

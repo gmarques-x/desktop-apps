@@ -380,8 +380,8 @@ public struct SidebarView: View {
             }
             .disabled(index + 1 >= sidebar.favorites.count)
             Divider()
-            Button("Open in Rex Terminal") {
-                store.openInRexTerminal(url: item.url)
+            Button("Open in Ghostty") {
+                store.openInGhostty(url: item.url)
             }
             Button("Copy Path") {
                 let pb = NSPasteboard.general

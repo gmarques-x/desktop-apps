@@ -356,7 +356,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
         fileMenu.addItem(makeItem("Close Tab or Pane", #selector(menuCloseTabOrPane), key: "w"))
         fileMenu.addItem(makeItem("Quick Look", #selector(menuQuickLook), key: "y"))
         fileMenu.addItem(makeItem("Open in Editor", #selector(menuOpenInEditor), key: ""))
-        fileMenu.addItem(makeItem("Open in Rex Terminal", #selector(menuOpenInRex), key: "g", mods: [.command, .option]))
+        fileMenu.addItem(makeItem("Open in Ghostty", #selector(menuOpenInGhostty), key: "g", mods: [.command, .option]))
         fileMenu.addItem(.separator())
         fileMenu.addItem(makeItem("Batch Rename…", #selector(menuBatchRename), key: ""))
         fileMenu.addItem(makeItem("Create Symbolic Link", #selector(menuCreateSymlink), key: ""))
@@ -598,9 +598,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValid
             store.openInStandaloneEditor(urls: [dir])
         }
     }
-    @objc private func menuOpenInRex() {
+    @objc private func menuOpenInGhostty() {
         guard let url = activeStore?.activePane.activeTab.selectedURLs.first ?? activeStore?.activePane.activeTab.location.url else { return }
-        activeStore?.openInRexTerminal(url: url)
+        activeStore?.openInGhostty(url: url)
     }
     @objc private func menuBatchRename() { activeStore?.openBatchRenameForSelected() }
     @objc private func menuCreateSymlink() { activeStore?.createSymlinkForSelected() }

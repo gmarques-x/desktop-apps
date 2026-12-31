@@ -116,7 +116,7 @@ extension WorkspaceStore {
             ("bulkPermissions", "Edit Permissions…", "Review and update POSIX permissions", "lock.shield", nil),
             ("copyRelativePath", "Copy Relative Path", "Copy path relative to the current folder", "doc.on.doc", "⌃⌥⌘C"),
             ("openInEditor", "Open in Editor", "Open selected item in Editor.app", "curlybraces.square", nil),
-            ("openInRex", "Open in Rex Terminal", "Open current folder in Rex Terminal", "terminal", "⌥⌘G"),
+            ("openInGhostty", "Open in Ghostty", "Open current folder in Ghostty", "terminal", "⌥⌘G"),
             ("undo", operations.undoActionTitle.map { "Undo \($0)" } ?? "Undo File Operation", "Reverse last file operation", "arrow.uturn.backward", "⌘Z"),
             ("redo", operations.redoActionTitle.map { "Redo \($0)" } ?? "Redo File Operation", "Re-apply undone file operation", "arrow.uturn.forward", "⇧⌘Z"),
             ("saveWorkspace", "Save Current Workspace…", "Save panes, tabs, splits, and columns as a named workspace", "bookmark.square", nil),
@@ -189,9 +189,9 @@ extension WorkspaceStore {
             let urls = activePane.activeTab.selectedURLs
             if !urls.isEmpty { openInStandaloneEditor(urls: urls) }
             else if let dir = activePane.activeTab.location.url { openInStandaloneEditor(urls: [dir]) }
-        case "openInRex":
+        case "openInGhostty":
             if let url = activePane.activeTab.selectedURLs.first ?? activePane.activeTab.location.url {
-                openInRexTerminal(url: url)
+                openInGhostty(url: url)
             }
         case "undo": _ = undoLastFileOperation()
         case "redo": _ = redoLastFileOperation()
@@ -459,7 +459,7 @@ extension WorkspaceStore {
         }
     }
 
-    public func openInRexTerminal(url: URL) {
+    public func openInGhostty(url: URL) {
         let dirURL: URL
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
@@ -468,17 +468,9 @@ extension WorkspaceStore {
             dirURL = url.deletingLastPathComponent()
         }
 
-        let rexAppURL = URL(fileURLWithPath: "/Applications/Rex.app")
-        let targetApp: URL? = FileManager.default.fileExists(atPath: rexAppURL.path)
-            ? rexAppURL
-            : NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.superlogical.rex")
-
-        if let targetApp {
+        if let targetApp = WorkspacePreferencesCoordinator.preferredTerminalAppURL() {
             let config = NSWorkspace.OpenConfiguration()
             NSWorkspace.shared.open([dirURL], withApplicationAt: targetApp, configuration: config)
-        } else if let termApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
-            let config = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.open([dirURL], withApplicationAt: termApp, configuration: config)
         }
     }
 

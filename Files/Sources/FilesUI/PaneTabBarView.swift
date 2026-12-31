@@ -112,10 +112,10 @@ public struct PaneTabBarView: View {
         }
     }
 
-    private func tabPill(tab: TabModel, isActivePane: Bool) -> some View {
+    internal func tabPill(tab: TabModel, isActivePane: Bool) -> some View {
         let isSelected = (tab.id == pane.activeTabID)
         let isHovered = (pane.hoveredTabID == tab.id)
-        let showTabClose = (pane.tabs.count > 1) && (isHovered || isSelected)
+        let showTabClose = pane.tabs.count > 1
         let title = tab.location.title(bootVolumeName: store.bootVolumeName)
         let pillHeight: CGFloat = isCompactQuad ? 21 : 24
 

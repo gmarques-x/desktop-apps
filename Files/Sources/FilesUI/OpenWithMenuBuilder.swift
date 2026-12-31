@@ -330,9 +330,9 @@ public enum TreeContextMenuFactory {
             store.openInStandaloneEditor(urls: targets)
         }
 
-        addItem("Open in Rex Terminal") {
+        addItem("Open in Ghostty") {
             store.focusFilesPane(id: pane.id)
-            store.openInRexTerminal(url: entry.url)
+            store.openInGhostty(url: entry.url)
         }
 
         menu.addItem(.separator())
@@ -530,8 +530,8 @@ public enum TreeContextMenuFactory {
 
         menu.addItem(.separator())
 
-        addItem("Open in Rex Terminal") {
-            store.openInRexTerminal(url: directoryURL)
+        addItem("Open in Ghostty") {
+            store.openInGhostty(url: directoryURL)
         }
 
         addItem("Add Folder to Favorites") {

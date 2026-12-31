@@ -1012,3 +1012,166 @@ private func makeTestRows(names: [String], dir: URL = URL(fileURLWithPath: "/tmp
     #expect(AppDelegate.isInteractiveControlOrTextResponder(NSTextField()) == true)
     #expect(AppDelegate.isInteractiveControlOrTextResponder(NSTextView()) == true)
 }
+
+@MainActor
+@Test func ghosttyTerminalMenusAndCommandPaletteReplaceRex() throws {
+    _ = NSApplication.shared
+    let fm = FileManager.default
+    let tempRoot = fm.temporaryDirectory.appendingPathComponent("FilesGhostty-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempRoot) }
+
+    let folderURL = tempRoot.appendingPathComponent("Project", isDirectory: true)
+    try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+
+    let stateStore = FilesStateStore(stateFileURL: tempRoot.appendingPathComponent("state.json"))
+    let store = WorkspaceStore(initialLocation: tempRoot, stateStore: stateStore)
+    let pane = store.activePane
+    let tab = pane.activeTab
+    let folderEntry = FileEntry(url: folderURL, name: "Project", isDirectory: true, isPackage: false)
+
+    // 1. Main File menu exposes "Open in Ghostty" (⌥⌘G) and contains no Rex references
+    let delegate = AppDelegate()
+    let mainMenu = delegate.buildMainMenu()
+    let allMainTitles = mainMenu.items.compactMap(\.submenu).flatMap(\.items).map(\.title)
+    #expect(allMainTitles.allSatisfy { !$0.localizedCaseInsensitiveContains("rex") })
+    let fileMenu = try #require(mainMenu.items.first(where: { $0.submenu?.title == "File" })?.submenu)
+    let openInGhosttyMenuItem = try #require(fileMenu.items.first(where: { $0.title == "Open in Ghostty" }))
+    #expect(openInGhosttyMenuItem.keyEquivalent == "g")
+    #expect(openInGhosttyMenuItem.keyEquivalentModifierMask == [.command, .option])
+
+    // 2. Row and background context menus expose "Open in Ghostty" and contain no Rex references
+    let rowMenu = TreeContextMenuFactory.makeRowMenu(
+        entry: folderEntry,
+        store: store,
+        pane: pane,
+        tab: tab,
+        openWithResolver: { _ in OpenWithResolution(defaultApp: nil, otherApps: []) }
+    ).menu
+    let rowTitles = rowMenu.items.map(\.title)
+    #expect(rowTitles.contains("Open in Ghostty"))
+    #expect(rowTitles.allSatisfy { !$0.localizedCaseInsensitiveContains("rex") })
+
+    let backgroundMenu = TreeContextMenuFactory.makeBackgroundMenu(
+        directoryURL: tempRoot,
+        store: store,
+        pane: pane,
+        tab: tab
+    ).menu
+    let backgroundTitles = backgroundMenu.items.map(\.title)
+    #expect(backgroundTitles.contains("Open in Ghostty"))
+    #expect(backgroundTitles.allSatisfy { !$0.localizedCaseInsensitiveContains("rex") })
+
+    // 3. Command palette exposes "Open in Ghostty" action and contains no Rex references
+    let paletteItems = store.buildCommandPaletteItems()
+    #expect(paletteItems.allSatisfy {
+        !$0.id.localizedCaseInsensitiveContains("rex")
+            && !$0.title.localizedCaseInsensitiveContains("rex")
+            && !$0.subtitle.localizedCaseInsensitiveContains("rex")
+    })
+    let ghosttyAction = try #require(paletteItems.first(where: { $0.id == "action.openInGhostty" }))
+    #expect(ghosttyAction.title == "Open in Ghostty")
+    #expect(ghosttyAction.subtitle == "Open current folder in Ghostty")
+    #expect(ghosttyAction.shortcutHint == "⌥⌘G")
+
+    // 4. Preferred terminal resolution prefers Ghostty (/Applications then bundle ID), falls back to Terminal, and never queries Rex
+    var queriedBundleIDs: [String] = []
+    let fromApplications = WorkspacePreferencesCoordinator.preferredTerminalAppURL(
+        fileExists: { $0 == "/Applications/Ghostty.app" },
+        urlForBundleID: { id in
+            queriedBundleIDs.append(id)
+            return nil
+        }
+    )
+    #expect(fromApplications == URL(fileURLWithPath: "/Applications/Ghostty.app"))
+    #expect(queriedBundleIDs.isEmpty)
+
+    let customGhosttyURL = URL(fileURLWithPath: "/Users/test/Applications/Ghostty.app")
+    let fromBundleID = WorkspacePreferencesCoordinator.preferredTerminalAppURL(
+        fileExists: { _ in false },
+        urlForBundleID: { id in
+            queriedBundleIDs.append(id)
+            return id == "com.mitchellh.ghostty" ? customGhosttyURL : nil
+        }
+    )
+    #expect(fromBundleID == customGhosttyURL)
+    #expect(queriedBundleIDs == ["com.mitchellh.ghostty"])
+
+    queriedBundleIDs.removeAll()
+    let appleTerminalURL = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+    let fallbackTerminal = WorkspacePreferencesCoordinator.preferredTerminalAppURL(
+        fileExists: { _ in false },
+        urlForBundleID: { id in
+            queriedBundleIDs.append(id)
+            return id == "com.apple.Terminal" ? appleTerminalURL : nil
+        }
+    )
+    #expect(fallbackTerminal == appleTerminalURL)
+    #expect(queriedBundleIDs == ["com.mitchellh.ghostty", "com.apple.Terminal"])
+    #expect(queriedBundleIDs.allSatisfy { !$0.localizedCaseInsensitiveContains("rex") })
+}
+
+@MainActor
+@Test func paneTabBarAlwaysShowsCloseButtonOnMultipleTabsWithoutResizingOnHover() throws {
+    _ = NSApplication.shared
+    let fm = FileManager.default
+    let tempRoot = fm.temporaryDirectory.appendingPathComponent("FilesPaneTabBar-\(UUID().uuidString)", isDirectory: true)
+    let alphaDir = tempRoot.appendingPathComponent("Alpha", isDirectory: true)
+    let betaDir = tempRoot.appendingPathComponent("Beta", isDirectory: true)
+    try fm.createDirectory(at: alphaDir, withIntermediateDirectories: true)
+    try fm.createDirectory(at: betaDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tempRoot) }
+
+    let theme = DotfilesThemeMonitor().palette
+
+    for isCompactQuad in [false, true] {
+        let stateStore = FilesStateStore(stateFileURL: tempRoot.appendingPathComponent("state-\(isCompactQuad).json"))
+        let store = WorkspaceStore(initialLocation: alphaDir, stateStore: stateStore)
+        let pane = store.activePane
+        let firstTab = pane.activeTab
+        let tabBar = PaneTabBarView(store: store, pane: pane, theme: theme, isCompactQuad: isCompactQuad)
+
+        func measurePillWidth(for tab: TabModel) -> CGFloat {
+            let host = NSHostingView(rootView: tabBar.tabPill(tab: tab, isActivePane: true))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.width
+        }
+
+        // 1. Single tab: no close button; hovering must not resize it
+        pane.hoveredTabID = nil
+        let singleTabIdleWidth = measurePillWidth(for: firstTab)
+        pane.hoveredTabID = firstTab.id
+        let singleTabHoveredWidth = measurePillWidth(for: firstTab)
+        #expect(abs(singleTabHoveredWidth - singleTabIdleWidth) < 0.5)
+
+        // 2. Two tabs (Beta active, Alpha inactive): Alpha must render its close button even when unhovered,
+        //    so its width matches its hovered width (zero resize on hover) and exceeds the single-tab width.
+        pane.addTab(location: .directory(betaDir))
+        pane.hoveredTabID = nil
+        let inactiveIdleWidth = measurePillWidth(for: firstTab)
+
+        pane.hoveredTabID = firstTab.id
+        let inactiveHoveredWidth = measurePillWidth(for: firstTab)
+
+        #expect(
+            abs(inactiveHoveredWidth - inactiveIdleWidth) < 0.5,
+            "Inactive tab resized on hover (isCompactQuad=\(isCompactQuad)): idle=\(inactiveIdleWidth), hovered=\(inactiveHoveredWidth)"
+        )
+        #expect(
+            inactiveIdleWidth > singleTabIdleWidth + 10,
+            "Inactive tab with multiple tabs should include the close button width (isCompactQuad=\(isCompactQuad)): single=\(singleTabIdleWidth), multiIdle=\(inactiveIdleWidth)"
+        )
+
+        // Also holds when the pane itself is inactive
+        pane.hoveredTabID = nil
+        let inactivePaneHost = NSHostingView(rootView: tabBar.tabPill(tab: firstTab, isActivePane: false))
+        inactivePaneHost.layoutSubtreeIfNeeded()
+        #expect(abs(inactivePaneHost.fittingSize.width - inactiveIdleWidth) < 0.5)
+
+        // 3. Full PaneTabBarView lays out cleanly in a window
+        let barHost = NSHostingView(rootView: tabBar)
+        barHost.frame = NSRect(x: 0, y: 0, width: 520, height: 40)
+        barHost.layoutSubtreeIfNeeded()
+        #expect(barHost.fittingSize.height > 0)
+    }
+}
