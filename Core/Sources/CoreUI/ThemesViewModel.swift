@@ -143,7 +143,7 @@ public final class WallpaperThumbnailCache {
 @Observable
 public final class ThemesViewModel {
     public static let orderedTargets: [String] = [
-        "ghostty", "rex", "cli", "vscode", "chrome", "antigravity", "apps", "wallpaper", "macos"
+        "ghostty", "rex", "cli", "vscode", "chrome", "antigravity", "t3code", "apps", "wallpaper", "macos"
     ]
 
     public var snapshot: ThemeCatalogSnapshot

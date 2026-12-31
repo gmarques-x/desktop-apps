@@ -1292,7 +1292,7 @@ struct ShortcutRecordingCoordinatorTests {
     @MainActor
     func themesViewModelOrderedTargetsFooterClearAndEmptyFilterState() throws {
         #expect(ThemesViewModel.orderedTargets == [
-            "ghostty", "rex", "cli", "vscode", "chrome", "antigravity", "apps", "wallpaper", "macos"
+            "ghostty", "rex", "cli", "vscode", "chrome", "antigravity", "t3code", "apps", "wallpaper", "macos"
         ])
         #expect(!ThemesViewModel.orderedTargets.contains("thunderbird"))
 
